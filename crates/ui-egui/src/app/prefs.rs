@@ -37,7 +37,8 @@ impl SheetApp {
         }
     }
 
-    /// Help ▸ Check for Updates…: look now, and say so when GridCraft is up to date or the check fails.
+    /// Help ▸ Check for Updates…: this copy never checks (see `updates_ui::gradespace_check`), so a
+    /// plain notice gives the version and says where new versions come from.
     pub fn check_for_updates(&mut self) {
         // Never from the nightly channel: a check would download into, and record in, the stable
         // app's folders, and an install would replace a Launcher-managed copy.
@@ -46,7 +47,7 @@ impl SheetApp {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        updates_ui::start(self, true);
+        updates_ui::check(self);
         #[cfg(target_arch = "wasm32")]
         {
             self.message = Some(("Gradespace Sheets".into(), "The web version is always the latest release.".into()));

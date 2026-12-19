@@ -34,6 +34,22 @@ pub(crate) fn gradespace_check() -> craft_update::updater::CheckSource {
     std::sync::Arc::new(move || Err(why.clone().into()))
 }
 
+/// What Help ▸ Check for Updates… says: the version, and that updates come from Gradespace. A
+/// plain notice, since nothing failed: the updater's own dialog would report
+/// [`gradespace_check`]'s answer as "The update check failed".
+pub(crate) fn gradespace_notice() -> (String, String) {
+    let text = format!(
+        "Gradespace Sheets {VERSION}. Updates come from Gradespace; this copy does not update itself. New versions are at thegradespace.com."
+    );
+    ("Check for Updates".to_string(), text)
+}
+
+/// Help ▸ Check for Updates…: the notice of [`gradespace_notice`]. No check runs, so the update
+/// dialog stays closed.
+pub(crate) fn check(app: &mut SheetApp) {
+    app.message = Some(gradespace_notice());
+}
+
 /// Ask for a check; the next frame's `tick` starts it. A manual one reports every outcome.
 pub(crate) fn start(app: &mut SheetApp, manual: bool) {
     if manual {
@@ -120,6 +136,28 @@ mod tests {
     fn the_update_check_never_reaches_the_network_and_names_us() {
         let error = gradespace_check()().err().map(|e| e.to_string()).unwrap_or_default();
         assert!(error.contains("Gradespace Sheets does not update itself"), "{error}");
+    }
+
+    /// Help ▸ Check for Updates… is a plain notice with the version and where updates come from:
+    /// no check runs, so no failure is reported and the update dialog stays closed.
+    #[test]
+    fn check_for_updates_says_where_updates_come_from() {
+        let mut app = SheetApp::new(gridcraft_engine::Session::new(), Default::default());
+        app.check_for_updates();
+        let (title, text) = app.message.clone().expect("the notice opens");
+        assert_eq!(title, "Check for Updates");
+        assert_eq!(
+            text,
+            format!(
+                "Gradespace Sheets {VERSION}. Updates come from Gradespace; this copy does not update itself. New versions are at thegradespace.com."
+            )
+        );
+        assert!(!text.to_lowercase().contains("fail"), "{text}");
+        assert!(!app.updates_rt.manual, "no check was asked for");
+        assert_eq!(app.updates_rt.updater.status(), &Status::Idle, "no check ran");
+        let ctx = egui::Context::default();
+        show(&mut app, &ctx);
+        assert!(!app.framework_dialogs.is_open::<UpdateCheckDialog>(), "the update dialog stays closed");
     }
 
     #[test]
