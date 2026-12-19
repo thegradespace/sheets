@@ -5,7 +5,7 @@
 //!  [--pane name] [--object id] [--dialog 'name={json}'] [--quick-analysis formatting|charts|totals|tables|sparklines] [--refedit key=A1:B2] [--hf-edit header|footer]
 //!  [--backstage home|new|open|…] [--recent path]... out.png`
 //!
-//! `--backstage page` opens File on that page; each `--recent path` adds a recent workbook (the
+//! `--backstage page` opens File on that page (`options/formulas` opens an Options page); each `--recent path` adds a recent workbook (the
 //! first given is the newest).
 //!
 //! `--refedit key=range` collapses the open dialog to its reference box `key`, then selects
@@ -145,10 +145,17 @@ fn main() {
                     app.ui.ribbon_tab = t;
                 }
                 app.ui.recent = recent;
-                if let Some(page) = &backstage
-                    && let Err(e) = app.run("ui.backstage", json!({"page": page}))
-                {
-                    eprintln!("ui.backstage: {e}");
+                if let Some(spec) = &backstage {
+                    let (page, sub) = spec.split_once('/').map_or((spec.as_str(), None), |(p, s)| (p, Some(s)));
+                    if let Err(e) = app.run("ui.backstage", json!({"page": page})) {
+                        eprintln!("ui.backstage: {e}");
+                    }
+                    let picked = gridcraft_ui_egui::backstage::OptionsPage::ALL
+                        .into_iter()
+                        .find(|p| sub.is_some_and(|s| p.title().rsplit('|').next().is_some_and(|t| t.eq_ignore_ascii_case(s))));
+                    if let (Some(bs), Some(p)) = (app.backstage.as_mut(), picked) {
+                        bs.options.page = p;
+                    }
                 }
                 app.grid.pane = pane;
                 app.select_object_id(chart);

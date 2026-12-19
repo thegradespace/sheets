@@ -96,6 +96,11 @@ fn escape_leaves_file_fields_before_closing_the_view() {
         h.state_mut().run("formulas.calculationOptions", serde_json::json!({"iterative": true})).unwrap();
         h.state_mut().run("ui.backstage", serde_json::json!({"page": page_id})).unwrap();
         h.run_steps(3);
+        if page_id == "options" {
+            // The iteration fields are on the Formulas page of Options.
+            h.get_by_role_and_label(Role::ListItem, "Formulas").click();
+            h.run_steps(3);
+        }
         let role = if page_id == "print" { Role::SpinButton } else { Role::TextInput };
         h.get_by_role_and_label(role, label).click();
         h.run_steps(2);
@@ -552,7 +557,7 @@ fn a_cancelled_export_pdf_picker_writes_nothing() {
     assert!(h.state_mut().session.take_ui_requests().is_empty());
 }
 
-/// Options › Formulas: Maximum Iterations and Maximum Change, with the checkbox that enables them.
+/// Options › Formulas: Maximum Iterations and Maximum Change, with the switch that enables them.
 #[test]
 fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     use egui::accesskit::Role;
@@ -569,6 +574,8 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     );
     h.run_steps(4);
     h.state_mut().run("file.options", serde_json::json!({})).unwrap();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ListItem, "Formulas").click();
     h.run_steps(3);
     let calc = |h: &egui_kittest::Harness<'static, SheetApp>| h.state().session.active().unwrap().wb.calc.clone();
     // Resolve the field by its accessible name in both the disabled and enabled states.
@@ -654,6 +661,7 @@ fn options_sets_maximum_iterations_and_change_only_while_iteration_is_on() {
     h.run_steps(3);
     h.state_mut().run("app.language.set", serde_json::json!({"language": Language::Es.code()})).unwrap();
     h.state_mut().run("file.options", serde_json::json!({})).unwrap();
+    h.state_mut().backstage.as_mut().unwrap().options.page = gridcraft_ui_egui::backstage::OptionsPage::Formulas;
     h.run_steps(3);
     let change = field(&h, "Cambio máximo:");
     retype(&mut h, change, "0,02");

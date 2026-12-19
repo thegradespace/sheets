@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Align2, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::SheetApp;
-use crate::i18n::{self, Language};
+use crate::i18n::Language;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens};
 
@@ -25,6 +25,7 @@ mod options;
 mod print;
 mod rail;
 
+pub use options::{OptionsPage, OptionsState};
 use options::{options, platform};
 use print::print;
 
@@ -145,6 +146,8 @@ pub struct Backstage {
     pub save_format: &'static str,
     /// Home and Open: when the recent workbooks were last changed.
     recent: RecentFiles,
+    /// Options: the page picked and the search text.
+    pub options: OptionsState,
 }
 
 /// Save As file types: (extension, label). The first is the workbook itself; the others are
@@ -164,6 +167,7 @@ impl Backstage {
             preview: None,
             save_format: "xlsx",
             recent: RecentFiles::default(),
+            options: OptionsState::default(),
         }
     }
 }
@@ -228,6 +232,11 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     rail::divider(ui, shown.response.rect);
     // The page stands on the window's background; its cards are the panel colour.
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.window)).show(ui, |ui| {
+        // Options lays out its own column (title, search, page list) and its scrolling page.
+        if bs.page == Page::Options {
+            options(app, ui, &mut bs.options);
+            return;
+        }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 44, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
                 ui.set_max_width(CONTENT_W);
@@ -242,7 +251,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     Page::SaveAs => save_as(app, ui, &mut bs, &mut out),
                     Page::Print => print(app, ui, &mut bs, &mut out),
                     Page::Export => export(app, ui, &mut out),
-                    Page::Options => options(app, ui),
+                    Page::Options => {}
                     Page::Account => account(app, ui),
                 }
             });
@@ -253,6 +262,10 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
         out.close = true;
     }
     if let Some(page) = out.page {
+        // Coming back to Options starts it with no search.
+        if page == Page::Options && bs.page != Page::Options {
+            bs.options.search.clear();
+        }
         bs.page = page;
     }
     // A command run from a page may itself have opened (or replaced) the view; keep that.
