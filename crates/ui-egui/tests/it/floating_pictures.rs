@@ -22,10 +22,18 @@ fn picture_textures(h: &egui_kittest::Harness<'static, SheetApp>) -> Vec<Texture
         .shapes
         .iter()
         .filter_map(|shape| match &shape.shape {
-            Shape::Mesh(mesh) if mesh.texture_id != TextureId::default() => Some(mesh.texture_id),
+            // The interface's duotone icons are textured meshes too, none wider or taller than 36
+            // points; the pictures here are larger.
+            Shape::Mesh(mesh) if mesh.texture_id != TextureId::default() && !is_icon(mesh) => Some(mesh.texture_id),
             _ => None,
         })
         .collect()
+}
+
+/// Whether `mesh` is an interface icon: at most 36 points on its longer side.
+fn is_icon(mesh: &egui::Mesh) -> bool {
+    let bounds = mesh.vertices.iter().fold(egui::Rect::NOTHING, |r, v| r.union(egui::Rect::from_min_max(v.pos, v.pos)));
+    bounds.width().max(bounds.height()) <= 36.0
 }
 
 /// Picture ids are per workbook, so two open workbooks both have a picture 1. Each must show its

@@ -1,12 +1,18 @@
-//! GridCraft's icon set, drawn in code on a 16×16 design grid (original artwork; see
-//! ATTRIBUTION.md). Large ribbon icons use the same drawings at 32×32 with accent colours.
-//! Accent and paper colours come from the theme tokens, so icons follow light and dark mode;
-//! icons placed on the sheet ([`paint_on_sheet`]) keep the light colours, as the sheet does.
+//! Gradespace Sheets' icon set. The interface draws soft duotone SVGs (`crates/ui-egui/icons/`,
+//! built by `scripts/gs-ui-icons.py`: Phosphor Icons, MIT, adapted, and our own drawings in the same
+//! style), registered as an app icon set: the outline in the icon's ink and a 30 % fill in the
+//! theme's accent. Each [`Icon`] names its file in [`svg_name`].
+//!
+//! The drawings in code on a 16×16 grid (original artwork; see ATTRIBUTION.md) remain for icons
+//! placed on the sheet ([`paint_on_sheet`]), which keep the light colours as the sheet does, and for
+//! the few icons with no duotone file (`svg_name` gives `None`; `icons/MAPPING.md` lists them).
 
 use egui::epaint::{CubicBezierShape, PathShape, PathStroke};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
 use crate::theme::{Cat, Tokens};
+
+mod svg_table;
 
 /// The glyph on a Function Library book ([`Icon::FnBook`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,6 +140,8 @@ pub enum Icon {
     Zoom,
     Gridlines,
     Theme,
+    /// Insert › Icons: a face, for the icon library.
+    Icons,
     Margins,
     Orient,
     SheetRtl,
@@ -167,6 +175,8 @@ pub enum Icon {
     NewFile,
     OpenFolder,
     Info,
+    /// File › Account: a person.
+    Account,
     Print,
     /// Quick Analysis: a small table with a spark.
     QuickAnalysis,
@@ -290,15 +300,213 @@ fn has_accent_part(icon: Icon) -> bool {
     matches!(icon, Icon::FnBook(_))
 }
 
-/// Draws `icon` into `rect` (square-ish), in colour `c`, with the current theme's palette.
+/// Draws `icon` into `rect` (square-ish), in colour `c`: its duotone SVG when it has one, else
+/// the drawing in code with the current theme's palette.
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32) {
-    paint_with(p, rect, icon, c, &Palette::of(&Tokens::get(p.ctx())));
+    if !paint_svg(p, rect, icon, c) {
+        paint_with(p, rect, icon, c, &Palette::of(&Tokens::get(p.ctx())));
+    }
 }
 
-/// Draws `icon` like [`paint`], with an accent colour: the icon's coloured part when it has one
-/// (the spine and glyph of [`Icon::FnBook`]), otherwise the whole icon. `None` is [`paint`].
+/// Draws `icon` like [`paint`], with an accent colour that recolours the whole icon. The Function
+/// Library books ([`Icon::FnBook`]) keep the duotone look of every other icon: their category
+/// colour only tints a book drawn in code. `None` is [`paint`].
 pub fn paint_accent(p: &Painter, rect: Rect, icon: Icon, c: Color32, accent: Option<Color32>) {
-    paint_with(p, rect, icon, c, &Palette { accent, ..Palette::of(&Tokens::get(p.ctx())) });
+    let ink = match accent {
+        Some(a) if !has_accent_part(icon) => a,
+        _ => c,
+    };
+    if !paint_svg(p, rect, icon, ink) {
+        paint_with(p, rect, icon, c, &Palette { accent, ..Palette::of(&Tokens::get(p.ctx())) });
+    }
+}
+
+/// The interface's icon set: the duotone SVGs, registered beside the framework's catalog.
+static SVG_ICONS: craft_ui::primitives::AppIcons = craft_ui::primitives::AppIcons::new("gradespace-sheets", None, svg_table::TABLE);
+
+/// The framework tokens the duotone icons are painted with: the Gradespace theme in light and dark,
+/// whose `accent.solid` tints each icon's accent part.
+fn svg_tokens(dark: bool) -> Option<&'static craft_ui::style::UiTokens> {
+    static TOKENS: std::sync::LazyLock<Option<[craft_ui::style::UiTokens; 2]>> = std::sync::LazyLock::new(|| {
+        let theme = crate::brand::theme()?;
+        let of = |mode| {
+            let appearance = craft_theme::Appearance {
+                mode,
+                contrast: Default::default(),
+                size: Default::default(),
+                text_size: Default::default(),
+                reduced_motion: false,
+            };
+            craft_ui::style::UiTokens::of_theme(&theme, appearance, None, &craft_theme::AppSizes::default())
+        };
+        Some([of(craft_theme::Mode::Light), of(craft_theme::Mode::Dark)])
+    });
+    TOKENS.as_ref().map(|both| &both[usize::from(dark)])
+}
+
+/// Paints `icon`'s duotone SVG in `rect` with its outline in `c`. Returns false, painting nothing,
+/// when the icon has no SVG.
+fn paint_svg(p: &Painter, rect: Rect, icon: Icon, c: Color32) -> bool {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    let Some(name) = svg_name(icon) else { return false };
+    let Some(tokens) = svg_tokens(Tokens::get(p.ctx()).dark) else { return false };
+    REGISTER.call_once(|| craft_ui::primitives::register_app_icons(&SVG_ICONS));
+    let spec = craft_ui::primitives::IconSpec::svg(craft_behavior::IconId::new(name)).color(craft_ui::style::StyleColor(c));
+    craft_ui::primitives::paint_icon(p, tokens, craft_ui::runtime::env::Direction::Ltr, rect, &spec);
+    true
+}
+
+/// The id of `icon`'s duotone SVG (`gs.` and its file name in `crates/ui-egui/icons/`); `None`
+/// for an icon still drawn in code.
+pub fn svg_name(icon: Icon) -> Option<&'static str> {
+    Some(match icon {
+        Icon::Paste => "gs.paste",
+        Icon::Cut => "gs.cut",
+        Icon::Copy => "gs.copy",
+        Icon::Brush => "gs.formatPainter",
+        Icon::Bold => "gs.bold",
+        Icon::Italic => "gs.italic",
+        Icon::Underline => "gs.underline",
+        Icon::Strike => "gs.strike",
+        Icon::Borders => "gs.borders",
+        Icon::BorderAll => "gs.borderAll",
+        Icon::BorderNone => "gs.borderNone",
+        Icon::BorderOutside => "gs.borderOutside",
+        Icon::BorderThick => "gs.borderThick",
+        Icon::Fill => "gs.fill",
+        Icon::FontColor => "gs.fontColor",
+        Icon::AlignTop => "gs.alignTop",
+        Icon::AlignMiddle => "gs.alignMiddle",
+        Icon::AlignBottom => "gs.alignBottom",
+        Icon::AlignLeft => "gs.alignLeft",
+        Icon::AlignCenter => "gs.alignCenter",
+        Icon::AlignRight => "gs.alignRight",
+        Icon::Orientation => "gs.orientation",
+        Icon::IndentDec => "gs.indentDec",
+        Icon::IndentInc => "gs.indentInc",
+        Icon::Wrap => "gs.wrap",
+        Icon::Merge => "gs.merge",
+        Icon::Currency => "gs.currency",
+        Icon::Percent => "gs.percent",
+        Icon::Comma => "gs.comma",
+        Icon::DecInc => "gs.decimalMore",
+        Icon::DecDec => "gs.decimalFewer",
+        Icon::CondFormat => "gs.condFormat",
+        Icon::FormatTable => "gs.formatTable",
+        Icon::CellStyles => "gs.cellStyles",
+        Icon::Insert => "gs.insert",
+        Icon::Delete => "gs.delete",
+        Icon::Format => "gs.format",
+        Icon::Sum => "gs.sum",
+        Icon::FillDown => "gs.fillDown",
+        Icon::Eraser => "gs.eraser",
+        Icon::SortFilter => "gs.sortFilter",
+        Icon::Find | Icon::Search => "gs.find",
+        Icon::Zoom => "gs.zoom",
+        Icon::Undo => "gs.undo",
+        Icon::Redo => "gs.redo",
+        Icon::Save => "gs.save",
+        Icon::Home => "gs.home",
+        Icon::More => "gs.more",
+        Icon::Chevron => "gs.chevronDown",
+        Icon::ChevronUp => "gs.chevronUp",
+        Icon::Left => "gs.chevronLeft",
+        Icon::Right => "gs.chevronRight",
+        Icon::Close => "gs.close",
+        Icon::Check => "gs.check",
+        Icon::Checkbox => "gs.checkbox",
+        Icon::Button => "gs.button",
+        Icon::Slider => "gs.slider",
+        Icon::Spin => "gs.spin",
+        Icon::Fx | Icon::Function => "gs.function",
+        Icon::Plus => "gs.plus",
+        Icon::Minus => "gs.minus",
+        Icon::Normal => "gs.normal",
+        Icon::Gridlines => "gs.gridlines",
+        Icon::Sheet => "gs.sheet",
+        Icon::PageLayout => "gs.pageLayout",
+        Icon::Paper => "gs.paper",
+        Icon::PageBreak => "gs.pageBreak",
+        Icon::Table => "gs.table",
+        Icon::PivotTable => "gs.pivotTable",
+        Icon::Chart | Icon::ChartBar => "gs.chart",
+        Icon::ChartLine => "gs.chartLine",
+        Icon::ChartPie => "gs.chartPie",
+        Icon::ChartScatter => "gs.chartScatter",
+        Icon::Sparkline => "gs.sparkline",
+        Icon::Picture => "gs.picture",
+        Icon::Shapes => "gs.shapes",
+        Icon::Link => "gs.link",
+        Icon::Comment => "gs.comment",
+        Icon::Note => "gs.note",
+        Icon::TextBox => "gs.textBox",
+        Icon::WordArt => "gs.wordArt",
+        Icon::Symbol => "gs.symbol",
+        Icon::Equation => "gs.equation",
+        Icon::Name => "gs.name",
+        Icon::Trace => "gs.trace",
+        Icon::Calc => "gs.calc",
+        Icon::Filter => "gs.filter",
+        Icon::SortAsc => "gs.sortAsc",
+        Icon::SortDesc => "gs.sortDesc",
+        Icon::Duplicates => "gs.duplicates",
+        Icon::TextColumns => "gs.textColumns",
+        Icon::Validation => "gs.validation",
+        Icon::Group => "gs.group",
+        Icon::Ungroup => "gs.ungroup",
+        Icon::Subtotal => "gs.subtotal",
+        Icon::Lock => "gs.lock",
+        Icon::Spell => "gs.spell",
+        Icon::Freeze => "gs.freeze",
+        Icon::Theme => "gs.theme",
+        Icon::Icons => "gs.icons",
+        Icon::Margins => "gs.margins",
+        Icon::Orient => "gs.orient",
+        Icon::SheetRtl => "gs.sheetRtl",
+        Icon::PrintArea => "gs.printArea",
+        Icon::Script => "gs.script",
+        Icon::Pen => "gs.pen",
+        Icon::Share => "gs.share",
+        Icon::Settings => "gs.settings",
+        Icon::Appearance => "gs.appearance",
+        Icon::SheetList => "gs.sheetList",
+        Icon::Book => "gs.book",
+        Icon::Folder => "gs.folder",
+        Icon::FnBook(glyph) => match glyph {
+            FnGlyph::Star => "gs.fnRecent",
+            FnGlyph::Coins => "gs.fnFinancial",
+            FnGlyph::Question => "gs.fnLogical",
+            FnGlyph::Letter => "gs.fnText",
+            FnGlyph::Clock => "gs.fnDateTime",
+            FnGlyph::Magnifier => "gs.fnLookup",
+            FnGlyph::Theta => "gs.fnMath",
+            FnGlyph::Dots => "gs.fnMore",
+        },
+        Icon::Header => "gs.header",
+        Icon::Footer => "gs.footer",
+        Icon::PageNumber => "gs.pageNumber",
+        Icon::PageCount => "gs.pageCount",
+        Icon::Calendar => "gs.calendar",
+        Icon::Clock => "gs.clock",
+        Icon::FileName => "gs.fileName",
+        Icon::Back => "gs.back",
+        Icon::NewFile => "gs.newFile",
+        Icon::OpenFolder => "gs.openFolder",
+        Icon::Info => "gs.info",
+        Icon::Account => "gs.account",
+        Icon::Print => "gs.print",
+        Icon::QuickAnalysis => "gs.quickAnalysis",
+        Icon::Macro => "gs.macro",
+        Icon::Relative => "gs.relative",
+        Icon::Collapse => "gs.collapse",
+        Icon::Expand => "gs.expand",
+        Icon::Play => "gs.play",
+        Icon::Step => "gs.step",
+        Icon::Continue => "gs.continue",
+        Icon::RunTo => "gs.runTo",
+        // The recording red follows the theme; the code drawings use its token.
+        Icon::Record | Icon::StopSquare => return None,
+    })
 }
 
 /// Draws `icon` on the sheet, which stays white in both themes, so with the light palette.
@@ -710,7 +918,7 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette) {
             g.line(&[(2.0, 5.5), (14.0, 5.5)], blue, 1.2);
             g.line(&[(5.5, 2.5), (5.5, 13.5)], blue, 1.2);
         }
-        Icon::Theme => {
+        Icon::Theme | Icon::Icons => {
             g.rect(2.0, 2.0, 5.5, 5.5, Some(blue), None);
             g.rect(8.5, 2.0, 5.5, 5.5, Some(orange), None);
             g.rect(2.0, 8.5, 5.5, 5.5, Some(green), None);
@@ -863,7 +1071,7 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette) {
             g.line(&[(13.0, 6.5), (13.0, 4.5), (7.5, 4.5), (6.0, 3.0), (1.5, 3.0), (1.5, 13.0)], c, 1.1);
             g.line(&[(1.5, 13.0), (4.0, 7.0), (15.0, 7.0), (12.5, 13.0), (1.5, 13.0)], c, 1.1);
         }
-        Icon::Info => {
+        Icon::Info | Icon::Account => {
             g.circle(8.0, 8.0, 6.5, None, Some(c));
             g.line(&[(8.0, 7.0), (8.0, 11.8)], c, 1.3);
             g.circle(8.0, 4.8, 0.8, Some(c), None);
@@ -1001,6 +1209,207 @@ fn paint_alignment(g: &G<'_>, icon: Icon, c: Color32, light: Color32, blue: Colo
         }
         if icon == Icon::IndentDec {
             g.poly(&[(5.0, 6.0), (2.0, 8.0), (5.0, 10.0)], blue);
+        }
+    }
+}
+
+#[cfg(test)]
+mod svg_tests {
+    use super::{FnGlyph, Icon, svg_name, svg_table::TABLE};
+
+    /// Every `Icon` (each Function Library book too).
+    const EVERY: &[Icon] = &[
+        Icon::Paste,
+        Icon::Cut,
+        Icon::Copy,
+        Icon::Brush,
+        Icon::Bold,
+        Icon::Italic,
+        Icon::Underline,
+        Icon::Strike,
+        Icon::Borders,
+        Icon::BorderAll,
+        Icon::BorderNone,
+        Icon::BorderOutside,
+        Icon::BorderThick,
+        Icon::Fill,
+        Icon::FontColor,
+        Icon::AlignTop,
+        Icon::AlignMiddle,
+        Icon::AlignBottom,
+        Icon::AlignLeft,
+        Icon::AlignCenter,
+        Icon::AlignRight,
+        Icon::Orientation,
+        Icon::IndentDec,
+        Icon::IndentInc,
+        Icon::Wrap,
+        Icon::Merge,
+        Icon::Currency,
+        Icon::Percent,
+        Icon::Comma,
+        Icon::DecInc,
+        Icon::DecDec,
+        Icon::CondFormat,
+        Icon::FormatTable,
+        Icon::CellStyles,
+        Icon::Insert,
+        Icon::Delete,
+        Icon::Format,
+        Icon::Sum,
+        Icon::FillDown,
+        Icon::Eraser,
+        Icon::SortFilter,
+        Icon::Find,
+        Icon::Undo,
+        Icon::Redo,
+        Icon::Save,
+        Icon::Home,
+        Icon::More,
+        Icon::Chevron,
+        Icon::ChevronUp,
+        Icon::Close,
+        Icon::Check,
+        Icon::Fx,
+        Icon::Plus,
+        Icon::Left,
+        Icon::Right,
+        Icon::Normal,
+        Icon::PageLayout,
+        Icon::PageBreak,
+        Icon::Minus,
+        Icon::Table,
+        Icon::PivotTable,
+        Icon::Chart,
+        Icon::ChartBar,
+        Icon::ChartLine,
+        Icon::ChartPie,
+        Icon::ChartScatter,
+        Icon::Picture,
+        Icon::Shapes,
+        Icon::Link,
+        Icon::Comment,
+        Icon::Note,
+        Icon::TextBox,
+        Icon::WordArt,
+        Icon::Symbol,
+        Icon::Equation,
+        Icon::Sparkline,
+        Icon::Checkbox,
+        Icon::Button,
+        Icon::Slider,
+        Icon::Spin,
+        Icon::Function,
+        Icon::Name,
+        Icon::Trace,
+        Icon::Calc,
+        Icon::Filter,
+        Icon::SortAsc,
+        Icon::SortDesc,
+        Icon::Duplicates,
+        Icon::TextColumns,
+        Icon::Validation,
+        Icon::Group,
+        Icon::Ungroup,
+        Icon::Subtotal,
+        Icon::Lock,
+        Icon::Spell,
+        Icon::Freeze,
+        Icon::Zoom,
+        Icon::Gridlines,
+        Icon::Theme,
+        Icon::Icons,
+        Icon::Margins,
+        Icon::Orient,
+        Icon::SheetRtl,
+        Icon::Paper,
+        Icon::PrintArea,
+        Icon::Script,
+        Icon::Pen,
+        Icon::Share,
+        Icon::Search,
+        Icon::Settings,
+        Icon::Appearance,
+        Icon::Sheet,
+        Icon::SheetList,
+        Icon::Book,
+        Icon::Folder,
+        Icon::FnBook(FnGlyph::Star),
+        Icon::FnBook(FnGlyph::Coins),
+        Icon::FnBook(FnGlyph::Question),
+        Icon::FnBook(FnGlyph::Letter),
+        Icon::FnBook(FnGlyph::Clock),
+        Icon::FnBook(FnGlyph::Magnifier),
+        Icon::FnBook(FnGlyph::Theta),
+        Icon::FnBook(FnGlyph::Dots),
+        Icon::Header,
+        Icon::Footer,
+        Icon::PageNumber,
+        Icon::PageCount,
+        Icon::Calendar,
+        Icon::Clock,
+        Icon::FileName,
+        Icon::Back,
+        Icon::NewFile,
+        Icon::OpenFolder,
+        Icon::Info,
+        Icon::Account,
+        Icon::Print,
+        Icon::QuickAnalysis,
+        Icon::Macro,
+        Icon::Record,
+        Icon::Relative,
+        Icon::Collapse,
+        Icon::Expand,
+        Icon::Play,
+        Icon::Step,
+        Icon::Continue,
+        Icon::RunTo,
+        Icon::StopSquare,
+    ];
+
+    /// Every interface icon but the two in the recording red has a duotone SVG in the table, and
+    /// every SVG in the table is some icon's.
+    #[test]
+    fn every_icon_has_its_duotone_svg() {
+        let mut used = std::collections::HashSet::new();
+        for icon in EVERY {
+            match svg_name(*icon) {
+                Some(name) => {
+                    assert!(TABLE.iter().any(|(id, _)| *id == name), "{icon:?}: {name} is not in the table");
+                    used.insert(name);
+                }
+                None => assert!(matches!(icon, Icon::Record | Icon::StopSquare), "{icon:?} has no SVG"),
+            }
+        }
+        for (id, _) in TABLE {
+            assert!(used.contains(id), "{id} is no icon's");
+        }
+    }
+
+    /// One style: each SVG is on the 256 grid with its outline in the interface ink, and all but
+    /// the small control glyphs (Phosphor's regular weight) and the comma have the 30 % accent fill.
+    #[test]
+    fn the_svgs_are_soft_duotone() {
+        const OUTLINE_ONLY: [&str; 9] =
+            ["gs.comma", "gs.chevronDown", "gs.chevronUp", "gs.chevronLeft", "gs.chevronRight", "gs.close", "gs.check", "gs.plus", "gs.minus"];
+        for (id, svg) in TABLE {
+            let svg = std::str::from_utf8(svg).unwrap();
+            assert!(svg.contains(r#"viewBox="0 0 256 256""#) && svg.contains(r#"fill="currentColor""#), "{id}");
+            assert_eq!(svg.contains(r#"class="accent" opacity="0.3""#), !OUTLINE_ONLY.contains(id), "{id}");
+        }
+    }
+
+    /// Gradespace's rule: no sparkle, magic wand or four-point star among the icons.
+    #[test]
+    fn no_sparkle_or_magic_icon() {
+        let mapping = include_str!("../icons/MAPPING.md");
+        // The glyphs are escapes and the word is split so the brand check's search finds no use here.
+        for banned in
+            [concat!("spark", "le"), "magic", "wand-", "-wand", "star-four", "lightning-a", "shooting-star", "\u{2728}", "\u{2726}", "\u{2727}"]
+        {
+            assert!(!mapping.contains(banned), "{banned}");
+            assert!(TABLE.iter().all(|(id, _)| !id.to_lowercase().contains(banned)), "{banned}");
         }
     }
 }

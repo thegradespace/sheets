@@ -739,10 +739,11 @@ mod glyph_button_tests {
     use super::*;
 
     #[test]
-    /// The `✓` gallery button paints vector paths instead of the missing character.
+    /// The `✓` gallery button paints the check icon instead of the missing character.
     fn a_symbol_with_no_bundled_glyph_paints_a_code_icon() {
-        // ✓ has no bundled egui face. The gallery button must paint Icon::Check (vector paths),
-        // not the missing character, without weakening the font or accessibility policy.
+        // ✓ has no bundled egui face. The gallery button must paint Icon::Check (its duotone SVG,
+        // a textured mesh), not the missing character, without weakening the font or accessibility
+        // policy.
         let ctx = egui::Context::default();
         ctx.set_fonts(egui::FontDefinitions::default());
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -751,7 +752,11 @@ mod glyph_button_tests {
         });
         out.textures_delta.clear();
         assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains('✓'))));
-        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Path(_))), "the code-drawn check must paint vector paths");
+        assert!(
+            out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Mesh(_) | egui::Shape::Path(_))),
+            "the check icon must be painted: {:?}",
+            out.shapes.iter().map(|s| &s.shape).collect::<Vec<_>>()
+        );
     }
 }
 

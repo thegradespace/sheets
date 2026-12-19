@@ -54,7 +54,9 @@ fn image_meshes(h: &egui_kittest::Harness<'static, SheetApp>) -> Vec<(Rect, Rect
                 for vertex in &mesh.vertices {
                     bounds.extend_with(vertex.pos);
                 }
-                Some((bounds, shape.clip_rect))
+                // The interface's duotone icons are textured meshes too, none wider or taller than
+                // 36 points; the pictures here are larger.
+                (bounds.width().max(bounds.height()) > 36.0).then_some((bounds, shape.clip_rect))
             }
             _ => None,
         })

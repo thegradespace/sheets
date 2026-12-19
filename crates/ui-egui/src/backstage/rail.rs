@@ -112,6 +112,6 @@ pub(super) fn page_icon(page: Page) -> Icon {
         Page::Print => Icon::Print,
         Page::Export => Icon::Share,
         Page::Options => Icon::Settings,
-        Page::Account => Icon::Info,
+        Page::Account => Icon::Account,
     }
 }
