@@ -284,6 +284,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Info" => "Información",
         "Save" => "Guardar",
         "Save As" => "Guardar como",
+        "Save as" => "Guardar como",
         "Export" => "Exportar",
         "Minimize" => "Minimizar",
         "Maximize" => "Maximizar",

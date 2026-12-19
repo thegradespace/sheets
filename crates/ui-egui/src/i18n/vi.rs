@@ -367,6 +367,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Info" => "Thông tin",
         "Save" => "Lưu",
         "Save As" => "Lưu thành",
+        "Save as" => "Lưu thành",
         "Export" => "Xuất",
         "Minimize" => "Thu nhỏ",
         "Maximize" => "Phóng to",

@@ -3028,6 +3028,7 @@ version = "0.20.0"
 dependencies = [
  "craft-behavior",
  "craft-host",
+ "craft-i18n",
  "craft-keymap",
  "craft-print",
  "craft-theme",

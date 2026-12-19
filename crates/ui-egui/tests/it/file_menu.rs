@@ -148,7 +148,7 @@ fn save_actions_include_the_cell_draft_and_close_keeps_the_unsaved_prompt() {
     assert_eq!(page(&h), Some("saveAs"), "a workbook without a file saves through Save As");
     click(&mut h, "Download (.xlsx)");
     assert!(h.state().backstage.is_none());
-    choose(&mut h, "Save As");
+    choose(&mut h, "Save as");
     click(&mut h, "Download (.xlsx)");
     choose(&mut h, "Export");
     click(&mut h, "CSV (Comma delimited)");
@@ -242,7 +242,7 @@ fn file_options_opens_the_options_page_and_pages_are_reachable_by_command() {
     // The back arrow returns to the sheet too.
     h.state_mut().run("ui.backstage", serde_json::json!({})).unwrap();
     h.run_steps(2);
-    click(&mut h, "Back");
+    click(&mut h, "Back to workbook");
     h.check_accessibility();
     assert!(h.state().backstage.is_none());
 }
@@ -314,7 +314,7 @@ fn save_as_offers_pdf_and_leaves_the_workbook_file_alone() {
         ..Default::default()
     });
     h.state_mut().run("cell.set", serde_json::json!({"cell": "A1", "input": "42"})).unwrap();
-    choose(&mut h, "Save As");
+    choose(&mut h, "Save as");
     h.state_mut().backstage.as_mut().unwrap().save_format = "pdf";
     h.run_steps(2);
     click(&mut h, "Browse…");

@@ -371,6 +371,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Info" => "信息",
         "Save" => "保存",
         "Save As" => "另存为",
+        "Save as" => "另存为",
         "Export" => "导出",
         "Minimize" => "最小化",
         "Maximize" => "最大化",

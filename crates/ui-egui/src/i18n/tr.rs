@@ -278,6 +278,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Info" => "Bilgi",
         "Save" => "Kaydet",
         "Save As" => "Farklı Kaydet",
+        "Save as" => "Farklı Kaydet",
         "Export" => "Dışarı Aktar",
         "Minimize" => "Simge durumuna küçült",
         "Maximize" => "Ekranı kapla",

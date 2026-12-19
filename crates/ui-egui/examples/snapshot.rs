@@ -2,7 +2,11 @@
 //!
 //! `cargo run --release -p gridcraft-ui-egui --example snapshot -- [--sample sales] [--in file.xlsx]
 //!  [--size 1440x900] [--scale 2] [--cmd 'id={json}']... [--tab Insert] [--dark] [--language en|es|zh|ja|ko|ru|pt|de|cs|fr|tr]
-//!  [--pane name] [--object id] [--dialog 'name={json}'] [--quick-analysis formatting|charts|totals|tables|sparklines] [--refedit key=A1:B2] [--hf-edit header|footer] out.png`
+//!  [--pane name] [--object id] [--dialog 'name={json}'] [--quick-analysis formatting|charts|totals|tables|sparklines] [--refedit key=A1:B2] [--hf-edit header|footer]
+//!  [--backstage home|new|open|…] [--recent path]... out.png`
+//!
+//! `--backstage page` opens File on that page; each `--recent path` adds a recent workbook (the
+//! first given is the newest).
 //!
 //! `--refedit key=range` collapses the open dialog to its reference box `key`, then selects
 //! `range` on the grid, as a person picking a range for that box does.
@@ -27,6 +31,8 @@ fn main() {
     let mut hf_edit: Option<String> = None;
     let mut quick: Option<String> = None;
     let mut refedit: Option<String> = None;
+    let mut backstage: Option<String> = None;
+    let mut recent: Vec<String> = vec![];
     let mut out = "snapshot.png".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -48,6 +54,16 @@ fn main() {
             "--scale" => {
                 i += 1;
                 scale = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(2.0);
+            }
+            "--backstage" => {
+                i += 1;
+                backstage = args.get(i).cloned();
+            }
+            "--recent" => {
+                i += 1;
+                if let Some(path) = args.get(i) {
+                    recent.push(path.clone());
+                }
             }
             "--cmd" => {
                 i += 1;
@@ -127,6 +143,12 @@ fn main() {
                 }
                 if let Some(t) = tab {
                     app.ui.ribbon_tab = t;
+                }
+                app.ui.recent = recent;
+                if let Some(page) = &backstage
+                    && let Err(e) = app.run("ui.backstage", json!({"page": page}))
+                {
+                    eprintln!("ui.backstage: {e}");
                 }
                 app.grid.pane = pane;
                 app.select_object_id(chart);

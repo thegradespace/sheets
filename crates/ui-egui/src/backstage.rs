@@ -1,8 +1,8 @@
 //! File tab Backstage view (#174): a full-window page that replaces the ribbon, formula bar, grid
 //! and sheet tabs until Esc or the back arrow returns to the sheet.
 //!
-//! A navigation column on the left picks a page (Home, New, Open, Info, Save As, Print, Export,
-//! Options, Account); Save and Close act at once. Every action runs an existing command through
+//! A quiet rail on the left (`rail`) picks a page (Home, New, Open, then the workbook's own: Info,
+//! Save as, Print, Export; Options and Account at its foot); Save and Close act at once. Every action runs an existing command through
 //! [`SheetApp::run`] or an existing dialog through [`SheetApp::open_dialog`]; the state here is
 //! UI-only and never saved. Recent workbooks are listed by path, with when each was last changed:
 //! that is asked of the file system on a thread of its own, never while drawing, and only the
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Align2, Color32, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::{Value as Json, json};
 
 use crate::SheetApp;
@@ -20,16 +20,18 @@ use crate::i18n::{self, Language};
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens};
 
+mod home;
 mod options;
 mod print;
+mod rail;
 
 use options::{options, platform};
 use print::print;
 
 /// Width of the navigation column.
-const NAV_W: f32 = 196.0;
+const NAV_W: f32 = 200.0;
 /// Width of the content column (pages are left-aligned like a document, not stretched).
-const CONTENT_W: f32 = 760.0;
+const CONTENT_W: f32 = 1000.0;
 
 /// A Backstage page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +77,7 @@ impl Page {
             Page::New => "New",
             Page::Open => "Open",
             Page::Info => "Info",
-            Page::SaveAs => "Save As",
+            Page::SaveAs => "Save as",
             Page::Print => "Print",
             Page::Export => "Export",
             Page::Options => "Options",
@@ -84,17 +86,7 @@ impl Page {
     }
 
     fn icon(self) -> Icon {
-        match self {
-            Page::Home => Icon::Home,
-            Page::New => Icon::NewFile,
-            Page::Open => Icon::OpenFolder,
-            Page::Info => Icon::Info,
-            Page::SaveAs => Icon::Save,
-            Page::Print => Icon::Print,
-            Page::Export => Icon::Share,
-            Page::Options => Icon::Settings,
-            Page::Account => Icon::Info,
-        }
+        rail::page_icon(self)
     }
 }
 
@@ -192,59 +184,58 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     let t = Tokens::get(&ctx);
     let lang = app.ui.language;
     let mut out = Outcome::default();
-    let (nav_bg, nav_text, nav_sel) =
-        if t.dark { (t.accent_soft, t.text, Color32::from_white_alpha(30)) } else { (t.accent, Color32::WHITE, Color32::from_black_alpha(46)) };
-    egui::Panel::left("backstage_nav")
-        .exact_size(NAV_W)
-        .resizable(false)
-        .frame(egui::Frame::NONE.fill(nav_bg).inner_margin(egui::Margin { left: 0, right: 0, top: 10, bottom: 10 }))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            if nav_item(ui, Icon::Back, lang.tr("Back"), false, nav_text, nav_sel).clicked() {
+    let has_workbook = app.session.active().is_some();
+    let shown = egui::Panel::left("backstage_nav").exact_size(NAV_W).resizable(false).frame(rail::frame(&t)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let back = if has_workbook { "Back to workbook" } else { "Back" };
+        if rail::item(ui, Some(Icon::Back), lang.tr(back), false).clicked() {
+            out.close = true;
+        }
+        ui.add_space(8.0);
+        for page in [Page::Home, Page::New, Page::Open] {
+            if rail::item(ui, Some(page.icon()), lang.tr(page.label()), bs.page == page).clicked() {
+                out.page = Some(page);
+            }
+        }
+        rail::group_heading(ui, lang.tr("This workbook"));
+        if rail::item(ui, Some(Page::Info.icon()), lang.tr("Info"), bs.page == Page::Info).clicked() {
+            out.page = Some(Page::Info);
+        }
+        if rail::item(ui, Some(Icon::Save), lang.tr("Save"), false).clicked() {
+            save(app, &mut out);
+        }
+        for page in [Page::SaveAs, Page::Print, Page::Export] {
+            if rail::item(ui, Some(page.icon()), lang.tr(page.label()), bs.page == page).clicked() {
+                out.page = Some(page);
+            }
+        }
+        if rail::item(ui, Some(Icon::Close), lang.tr("Close"), false).clicked() {
+            // A cell still being edited is part of the workbook; Close keeps the unsaved prompt.
+            if app.commit_edit(0, 0, false, false) {
+                app.run_or_alert("file.close", json!({}));
                 out.close = true;
             }
-            ui.add_space(10.0);
-            for page in [Page::Home, Page::New, Page::Open] {
-                if nav_item(ui, page.icon(), lang.tr(page.label()), bs.page == page, nav_text, nav_sel).clicked() {
+        }
+        // Bottom up: Account sits just above Options, as in Excel.
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            for page in [Page::Options, Page::Account] {
+                if rail::item(ui, Some(page.icon()), lang.tr(page.label()), bs.page == page).clicked() {
                     out.page = Some(page);
                 }
             }
-            nav_separator(ui, nav_text);
-            if nav_item(ui, Page::Info.icon(), lang.tr("Info"), bs.page == Page::Info, nav_text, nav_sel).clicked() {
-                out.page = Some(Page::Info);
-            }
-            if nav_item(ui, Icon::Save, lang.tr("Save"), false, nav_text, nav_sel).clicked() {
-                save(app, &mut out);
-            }
-            for page in [Page::SaveAs, Page::Print, Page::Export] {
-                if nav_item(ui, page.icon(), lang.tr(page.label()), bs.page == page, nav_text, nav_sel).clicked() {
-                    out.page = Some(page);
-                }
-            }
-            if nav_item(ui, Icon::Close, lang.tr("Close"), false, nav_text, nav_sel).clicked() {
-                // A cell still being edited is part of the workbook; Close keeps the unsaved prompt.
-                if app.commit_edit(0, 0, false, false) {
-                    app.run_or_alert("file.close", json!({}));
-                    out.close = true;
-                }
-            }
-            // Bottom up: Account sits just above Options, as in Excel.
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                for page in [Page::Options, Page::Account] {
-                    if nav_item(ui, page.icon(), lang.tr(page.label()), bs.page == page, nav_text, nav_sel).clicked() {
-                        out.page = Some(page);
-                    }
-                }
-            });
         });
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.ribbon)).show(ui, |ui| {
+    });
+    rail::divider(ui, shown.response.rect);
+    // The page stands on the window's background; its cards are the panel colour.
+    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.window)).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 44, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
                 ui.set_max_width(CONTENT_W);
-                ui.label(RichText::new(lang.tr(bs.page.label())).font(theme::ui_font(28.0)).color(t.text));
+                let heading = if bs.page == Page::Home { home::greeting() } else { bs.page.label() };
+                ui.label(RichText::new(lang.tr(heading)).font(theme::ui_font(28.0)).color(t.text));
                 ui.add_space(18.0);
                 match bs.page {
-                    Page::Home => home(app, ui, &mut bs, &mut out),
+                    Page::Home => home::home(app, ui, &mut bs, &mut out),
                     Page::New => new_page(app, ui, &mut out),
                     Page::Open => open_page(app, ui, &mut bs, &mut out),
                     Page::Info => info(app, ui, &mut bs),
@@ -286,30 +277,6 @@ fn save(app: &mut SheetApp, out: &mut Outcome) {
     }
 }
 
-// ---------------------------------------------------------------- navigation
-
-/// Allocates and paints one Backstage navigation row: selected or hover fill, icon, label and button semantics. Returns the row's click response.
-fn nav_item(ui: &mut Ui, icon: Icon, label: &str, selected: bool, text: Color32, sel: Color32) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(NAV_W, 38.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, 0.0, sel);
-        p.rect_filled(Rect::from_min_size(rect.min, vec2(4.0, rect.height())), 0.0, text);
-    } else if resp.hovered() {
-        p.rect_filled(rect, 0.0, sel.gamma_multiply(0.55));
-    }
-    icons::paint(p, Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(17.0, 17.0)), icon, text);
-    p.text(pos2(rect.left() + 50.0, rect.center().y), Align2::LEFT_CENTER, label, theme::ui_font(14.0), text);
-    resp
-}
-
-fn nav_separator(ui: &mut Ui, text: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(NAV_W, 17.0), Sense::hover());
-    let y = rect.center().y;
-    ui.painter().line_segment([pos2(rect.left() + 20.0, y), pos2(rect.right() - 20.0, y)], Stroke::new(1.0, text.gamma_multiply(0.35)));
-}
-
 // ---------------------------------------------------------------- shared pieces
 
 fn section(ui: &mut Ui, lang: Language, title: &str) {
@@ -324,62 +291,6 @@ fn dim(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(theme::ui_font(12.5)).color(t.text_dim));
 }
 
-/// A new-workbook tile: a small sheet drawn in code over its name.
-fn tile(ui: &mut Ui, label: &str, sample: Option<usize>) -> egui::Response {
-    let t = Tokens::get(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 140.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let p = ui.painter();
-    let thumb = Rect::from_min_size(rect.min, vec2(rect.width(), 104.0));
-    p.rect_filled(thumb, 4.0, t.grid_bg);
-    let edge = if resp.hovered() { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, t.ribbon_border) };
-    let inner = thumb.shrink(10.0);
-    let (rows, cols) = (7, 4);
-    let (rh, cw) = (inner.height() / rows as f32, inner.width() / cols as f32);
-    if let Some(i) = sample {
-        // A header band and a few "values" so each sample reads differently from a blank book.
-        p.rect_filled(Rect::from_min_size(inner.min, vec2(inner.width(), rh)), 0.0, t.accent_soft);
-        for r in 1..rows {
-            let len = ((r * (i + 2) * 7 + i * 3) % 10) as f32 / 10.0;
-            let bar = Rect::from_min_size(
-                pos2(inner.left() + cw + 3.0, inner.top() + r as f32 * rh + 3.0),
-                vec2((cw * 3.0 - 6.0) * (0.25 + 0.75 * len), rh - 6.0),
-            );
-            p.rect_filled(bar, 1.0, t.accent.gamma_multiply(0.75));
-        }
-    }
-    for r in 0..=rows {
-        let y = inner.top() + r as f32 * rh;
-        p.line_segment([pos2(inner.left(), y), pos2(inner.right(), y)], Stroke::new(1.0, t.gridline));
-    }
-    for c in 0..=cols {
-        let x = inner.left() + c as f32 * cw;
-        p.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], Stroke::new(1.0, t.gridline));
-    }
-    p.rect_stroke(thumb, 4.0, edge, StrokeKind::Inside);
-    let galley = p.layout(label.to_string(), theme::ui_font(12.5), t.text, rect.width());
-    p.galley(pos2(rect.left(), thumb.bottom() + 6.0), galley, t.text);
-    resp
-}
-
-/// Blank workbook and the built-in samples.
-fn new_tiles(app: &mut SheetApp, ui: &mut Ui, out: &mut Outcome) {
-    let lang = app.ui.language;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(18.0, 14.0);
-        if tile(ui, lang.tr("Blank workbook"), None).clicked() {
-            app.run_or_alert("file.new", json!({}));
-            out.close = true;
-        }
-        for (i, (name, title)) in gridcraft_engine::sample::SAMPLES.iter().enumerate() {
-            if tile(ui, title, Some(i)).clicked() {
-                app.run_or_alert("file.new", json!({"sample": name}));
-                out.close = true;
-            }
-        }
-    });
-}
-
 /// File name and folder of a recent path, split as text.
 fn split_path(path: &str) -> (String, String) {
     let p = std::path::Path::new(path);
@@ -388,64 +299,58 @@ fn split_path(path: &str) -> (String, String) {
     (name, folder)
 }
 
-/// Width of the column that tells when a recent workbook was last changed.
-const MODIFIED_W: f32 = 150.0;
-
-/// Recent workbooks, newest first, each with when it was last changed. Opening one is the user's
-/// explicit choice.
+/// Recent workbooks, newest first, in a bordered card: each row names the file, its folder in short
+/// ([`home::short_folder`]) and when it was last changed, with the full path as its tooltip. Opening
+/// one is the user's explicit choice.
 fn recent_list(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome, limit: usize) {
     let t = Tokens::get(ui.ctx());
     let lang = app.ui.language;
-    if app.ui.recent.is_empty() {
-        dim(ui, lang.tr("No recent workbooks yet."));
-        return;
-    }
     let width = ui.available_width().min(CONTENT_W);
-    // What the file system has said so far; the rest arrives in later frames (see `RecentFiles`).
-    let known = bs.recent.known(ui.ctx(), &app.ui.recent);
-    // The web build has no files to ask about, and a narrow window leaves the names their room.
-    let modified_w = if cfg!(target_arch = "wasm32") || width < 420.0 { 0.0 } else { MODIFIED_W };
-    if modified_w > 0.0 {
-        let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
-        ui.painter().text(
-            pos2(head.right() - modified_w, head.center().y),
-            Align2::LEFT_CENTER,
-            lang.tr("Modified"),
-            theme::ui_font(11.5),
-            t.text_dim,
-        );
-    }
-    let now = crate::now_ms() / 1000.0;
-    for path in app.ui.recent.iter().take(limit).cloned().collect::<Vec<_>>() {
-        let (name, folder) = split_path(&path);
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, 44.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-        let p = ui.painter();
-        if resp.hovered() {
-            p.rect_filled(rect, 4.0, t.hover);
+    home::card_frame(&t).show(ui, |ui| {
+        ui.set_width(width - 32.0);
+        ui.label(RichText::new(lang.tr("Recent")).font(theme::ui_bold(15.0)).color(t.text));
+        ui.add_space(8.0);
+        if app.ui.recent.is_empty() {
+            dim(ui, lang.tr("No recent workbooks yet."));
+            return;
         }
-        icons::paint(p, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(20.0, 20.0)), Icon::Book, t.text);
-        // A long name or folder stops short of the column instead of running under it.
-        let room = if modified_w > 0.0 { rect.right() - modified_w - 14.0 } else { rect.right() };
-        let text = p.with_clip_rect(Rect::from_min_max(rect.min, pos2(room, rect.bottom())).intersect(p.clip_rect()));
-        text.text(pos2(rect.left() + 42.0, rect.center().y - 8.0), Align2::LEFT_CENTER, &name, theme::ui_font(13.5), t.text);
-        text.text(pos2(rect.left() + 42.0, rect.center().y + 9.0), Align2::LEFT_CENTER, &folder, theme::ui_font(11.5), t.text_dim);
-        if modified_w > 0.0 {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let width = ui.available_width();
+        // What the file system has said so far; the rest arrives in later frames (see `RecentFiles`).
+        let known = bs.recent.known(ui.ctx(), &app.ui.recent);
+        // The web build has no files to ask about.
+        let ages = !cfg!(target_arch = "wasm32");
+        let now = crate::now_ms() / 1000.0;
+        for path in app.ui.recent.iter().take(limit).cloned().collect::<Vec<_>>() {
+            let (name, _) = split_path(&path);
+            let folder = home::short_folder(&path);
+            let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(rect, 6.0, t.hover);
+            }
+            icons::paint(p, Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(18.0, 18.0)), Icon::Book, t.text);
             let (words, color) = match known.get(&path) {
-                Some(Modified::At(seconds)) => (age(lang, now - seconds), t.text_dim),
-                Some(Modified::Unknown) => (lang.tr("Not available").to_string(), t.text_disabled),
-                None => (String::new(), t.text_dim),
+                Some(Modified::At(seconds)) if ages => (age(lang, now - seconds), t.text_dim),
+                Some(Modified::Unknown) if ages => (lang.tr("Not available").to_string(), t.text_dim),
+                _ => (String::new(), t.text_dim),
             };
-            p.text(pos2(rect.right() - modified_w, rect.center().y), Align2::LEFT_CENTER, words, theme::ui_font(12.0), color);
-        }
-        let resp = resp.on_hover_text(&path);
-        if resp.clicked() {
-            app.open_path(&path);
-            if app.session.active().and_then(|d| d.path.as_deref()) == Some(path.as_str()) {
-                out.close = true;
+            let age_rect = p.text(pos2(rect.right() - 12.0, rect.center().y), Align2::RIGHT_CENTER, words, theme::ui_font(12.5), color);
+            // A long name or folder stops short of the age instead of running under it.
+            let room = if age_rect.width() > 0.0 { age_rect.left() - 16.0 } else { rect.right() - 12.0 };
+            let text = p.with_clip_rect(Rect::from_min_max(rect.min, pos2(room, rect.bottom())).intersect(p.clip_rect()));
+            let name_rect = text.text(pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, &name, theme::ui_font(13.5), t.text);
+            text.text(pos2(name_rect.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, lang.tr(&folder), theme::ui_font(12.5), t.text_dim);
+            let resp = resp.on_hover_text(&path);
+            if resp.clicked() {
+                app.open_path(&path);
+                if app.session.active().and_then(|d| d.path.as_deref()) == Some(path.as_str()) {
+                    out.close = true;
+                }
             }
         }
-    }
+    });
 }
 
 /// What the file system said about a recent workbook.
@@ -572,23 +477,8 @@ fn square_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
 
 // ---------------------------------------------------------------- pages
 
-fn home(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) {
-    let lang = app.ui.language;
-    section(ui, lang, "New");
-    new_tiles(app, ui, out);
-    ui.add_space(22.0);
-    section(ui, lang, "Recent");
-    recent_list(app, ui, bs, out, 8);
-    if app.ui.recent.len() > 8 {
-        ui.add_space(6.0);
-        if ui.link(lang.tr("More workbooks")).clicked() {
-            out.page = Some(Page::Open);
-        }
-    }
-}
-
 fn new_page(app: &mut SheetApp, ui: &mut Ui, out: &mut Outcome) {
-    new_tiles(app, ui, out);
+    home::new_tiles(app, ui, out);
 }
 
 fn open_page(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outcome) {
@@ -602,7 +492,6 @@ fn open_page(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outc
         }
     }
     ui.add_space(22.0);
-    section(ui, lang, "Recent");
     recent_list(app, ui, bs, out, usize::MAX);
 }
 

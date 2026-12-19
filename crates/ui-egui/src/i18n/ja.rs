@@ -365,6 +365,7 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Info", "情報"),
     ("Save", "上書き保存"),
     ("Save As", "名前を付けて保存"),
+    ("Save as", "名前を付けて保存"),
     ("Export", "エクスポート"),
     ("Minimize", "最小化"),
     ("Maximize", "最大化"),

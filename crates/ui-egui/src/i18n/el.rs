@@ -272,6 +272,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Info" => "Πληροφορίες",
         "Save" => "Αποθήκευση",
         "Save As" => "Αποθήκευση ως",
+        "Save as" => "Αποθήκευση ως",
         "Export" => "Εξαγωγή",
         "Minimize" => "Ελαχιστοποίηση",
         "Maximize" => "Μεγιστοποίηση",
