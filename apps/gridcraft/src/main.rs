@@ -411,8 +411,10 @@ fn main() -> eframe::Result<()> {
         }
     }
     // Gradespace Sheets: settings live in our own folder; the first start copies those of the
-    // program this one is based on (copied, not moved, so that program keeps its own).
-    let adopted = app_dirs::adopt_upstream_settings();
+    // program this one is based on (copied, not moved, so that program keeps its own). Not for
+    // `--version`, and not for a run without preferences (GRIDCRAFT_NO_PREFS), which touches none.
+    let asks_version = arguments.iter().take_while(|a| *a != "--").any(|a| a == "--version" || a == "-V");
+    let adopted = if prefs_enabled() && !asks_version { app_dirs::adopt_upstream_settings() } else { None };
     // First, so the panic hook and every start-up warning are recorded (`logging`).
     let logger = logging::install();
     if let Some(Err(e)) = adopted {

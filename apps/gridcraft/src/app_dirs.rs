@@ -65,7 +65,13 @@ fn adoption_for(
 /// is. `None` when there was nothing to copy.
 pub fn adopt_upstream_settings() -> Option<std::io::Result<()>> {
     let (old, new) = adoption_for(std::env::consts::OS, &|key| std::env::var_os(key), crate::launch_profile::current().root(), |p| p.is_dir())?;
-    Some(copy_folder(&old, &new))
+    let copied = copy_folder(&old, &new);
+    if copied.is_err() {
+        // A half-made copy would count as done and block the next try: take it away. It is the
+        // folder this run made, since adoption only happens when ours does not exist yet.
+        let _ = std::fs::remove_dir_all(&new);
+    }
+    Some(copied)
 }
 
 /// Copy `from` into a new folder `to`: folders and plain files only (links and the like are
