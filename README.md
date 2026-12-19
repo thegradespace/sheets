@@ -26,6 +26,10 @@ distribution: a build made with `scripts/gs-mac-app.sh` runs only on the Mac tha
 Windows installer and the Linux packages are built unsigned on GitHub, to check the packaging
 (`.github/workflows/gs-installers.yml`).
 
+Not rebranded yet, so do not use them: upstream's own Mac packaging and Nightly scripts
+(`packaging/macos/`, `packaging/nightly-*`) and the DMG background. They still carry upstream's
+names, ids and links.
+
 ## Build
 
 Needs a current stable Rust toolchain.
