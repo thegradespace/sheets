@@ -40,7 +40,7 @@ pub fn config_dir() -> Option<PathBuf> {
 fn upstream_config_dir(platform: &str, env: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     match platform {
         "macos" => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/GridCraft")), // brand-ok: upstream's folder
-        "windows" => env("APPDATA").map(|a| PathBuf::from(a).join("GridCraft")), // brand-ok: upstream's folder
+        "windows" => env("APPDATA").map(|a| PathBuf::from(a).join("GridCraft")),                        // brand-ok: upstream's folder
         _ => None,
     }
 }
@@ -64,8 +64,7 @@ fn adoption_for(
 /// of the program it is based on are copied there, so nothing is lost; that folder is left as it
 /// is. `None` when there was nothing to copy.
 pub fn adopt_upstream_settings() -> Option<std::io::Result<()>> {
-    let (old, new) =
-        adoption_for(std::env::consts::OS, &|key| std::env::var_os(key), crate::launch_profile::current().root(), |p| p.is_dir())?;
+    let (old, new) = adoption_for(std::env::consts::OS, &|key| std::env::var_os(key), crate::launch_profile::current().root(), |p| p.is_dir())?;
     Some(copy_folder(&old, &new))
 }
 
@@ -151,7 +150,9 @@ mod tests {
         std::fs::create_dir_all(old.join("logs")).unwrap();
         std::fs::write(old.join("ui.json"), b"{}").unwrap();
         std::fs::write(old.join("logs/run.log"), b"old").unwrap();
-        let env = env(&[("HOME", &dir.to_string_lossy())]);
+        let home = dir.to_string_lossy().into_owned();
+        let pairs = [("HOME", home.as_str())];
+        let env = env(&pairs);
         let (from, to) = adoption_for("macos", &env, None, |p| p.is_dir()).expect("something to copy");
         assert_eq!(to, dir.join("Library/Application Support/Gradespace Sheets"));
         assert!(adoption_for("macos", &env, Some(&dir), |p| p.is_dir()).is_none(), "a nightly keeps its own profile");

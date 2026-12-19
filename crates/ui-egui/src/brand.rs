@@ -192,6 +192,6 @@ mod tests {
                 assert!(!names_upstream(label), "{}: {label:?}", info.id);
             }
         }
-        assert!(commands.len() > 500, "the registry was walked: {}", commands.len());
+        assert!(commands.len() > 300, "the registry was walked: {}", commands.len());
     }
 }

@@ -206,7 +206,13 @@ pub fn set_many(wb: &mut Workbook, items: &[(String, String)]) -> Result<()> {
             return Err(EngineError::Other(format!("`{key}` is given twice.")));
         }
         for (i, formula) in chunk_formulas(text).into_iter().enumerate() {
-            planned.push(DefinedName { name: format!("{PREFIX}{key}_{i}"), scope: None, formula, comment: "Gradespace Sheets data".into(), hidden: true });
+            planned.push(DefinedName {
+                name: format!("{PREFIX}{key}_{i}"),
+                scope: None,
+                formula,
+                comment: "Gradespace Sheets data".into(),
+                hidden: true,
+            });
         }
     }
     // A visible name of an item's shape is someone's own (see `item_of`); a hidden name beside
