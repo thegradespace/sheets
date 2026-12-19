@@ -21,7 +21,7 @@ ok() { echo "ok    $*"; }
 
 # 1. Upstream's logo files are gone, and nothing builds them in.
 if compgen -G "docs/brand/artcraft-*" >/dev/null; then bad "upstream logo files remain in docs/brand/"; else ok "no upstream logo files"; fi
-if git grep -qE 'docs/brand/artcraft' -- '*.rs' '*.html' '*.md' '*.sh' ':!ATTRIBUTION.md'; then bad "something still refers to upstream's logo files"; else ok "nothing refers to upstream's logo files"; fi
+if git grep -qE 'docs/brand/artcraft' -- '*.rs' '*.html' '*.md' '*.sh' ':!ATTRIBUTION.md' ':!scripts/gs-brand-check.sh'; then bad "something still refers to upstream's logo files"; else ok "nothing refers to upstream's logo files"; fi
 
 # 2. The app icon is ours.
 if grep -q "Gradespace Sheets" assets/app-icon/gridcraft.svg && cmp -s assets/app-icon/gridcraft.svg assets/app-icon/hicolor/scalable/apps/com.gradespace.sheets.svg; then
