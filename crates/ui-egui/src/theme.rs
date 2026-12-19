@@ -9,6 +9,9 @@
 //! into craft-fonts' OFL LXGW Chinese face, so a host without a Han system face still draws Chinese
 //! interface text; no font file is stored in this repo.
 //!
+//! Gradespace Sheets: the chrome takes the Gradespace colours (the surfaces, lines, text and blue
+//! accent of `brand::theme`'s `gradespace-theme.json`), in light and dark.
+//!
 //! Chrome colours belong in [`Tokens`], each with a light and a dark value; colours
 //! drawn on the sheet keep their light value in both themes, because the sheet stays white. The
 //! foreground/background pairs are listed in `contrast_tests`, which holds them to WCAG 2 (4.5:1
@@ -198,8 +201,8 @@ const SHEET_TRACK: Color32 = rgb(0xD6D6D6);
 const SHEET_THUMB: Color32 = rgb(0x6B6B6B);
 const SHEET_CONTROL_HOVER: Color32 = rgb(0xE4E4E4);
 const SHEET_CONTROL_PRESSED: Color32 = rgb(0xCFCFCF);
-const SHEET_FILL: Color32 = rgb(0x107C41);
-const SHEET_FOCUS: Color32 = rgb(0x107C41);
+const SHEET_FILL: Color32 = rgb(0x241AD0);
+const SHEET_FOCUS: Color32 = rgb(0x241AD0);
 /// The PY tag on Python cells: a deep green, white text on it.
 const SHEET_PY_TAG: Color32 = rgb(0x1E6E4E);
 
@@ -216,37 +219,37 @@ impl Tokens {
     fn palette(dark: bool) -> Tokens {
         Tokens {
             dark,
-            window: pick(dark, Color32::from_rgb(0xF3, 0xF3, 0xF3), Color32::from_rgb(0x29, 0x29, 0x29)),
-            ribbon: pick(dark, Color32::from_rgb(0xFF, 0xFF, 0xFF), Color32::from_rgb(0x33, 0x33, 0x33)),
-            ribbon_border: pick(dark, Color32::from_rgb(0xE3, 0xE3, 0xE3), Color32::from_rgb(0x40, 0x40, 0x40)),
-            text: pick(dark, Color32::from_rgb(0x24, 0x24, 0x24), Color32::from_rgb(0xEE, 0xEE, 0xEE)),
-            text_dim: pick(dark, Color32::from_rgb(0x61, 0x61, 0x61), Color32::from_rgb(0xB0, 0xB0, 0xB0)),
-            text_disabled: pick(dark, Color32::from_rgb(0xB0, 0xB0, 0xB0), Color32::from_rgb(0x70, 0x70, 0x70)),
-            accent: pick(dark, Color32::from_rgb(0x10, 0x7C, 0x41), Color32::from_rgb(0x5C, 0xC5, 0x87)),
-            accent_dark: pick(dark, Color32::from_rgb(0x0B, 0x5E, 0x31), Color32::from_rgb(0x3F, 0xA8, 0x6C)),
-            accent_soft: pick(dark, Color32::from_rgb(0xDF, 0xF1, 0xE6), Color32::from_rgb(0x23, 0x45, 0x31)),
-            hover: pick(dark, Color32::from_rgb(0xEB, 0xEB, 0xEB), Color32::from_rgb(0x42, 0x42, 0x42)),
-            pressed: pick(dark, Color32::from_rgb(0xDD, 0xDD, 0xDD), Color32::from_rgb(0x4D, 0x4D, 0x4D)),
-            separator: pick(dark, Color32::from_rgb(0xE0, 0xE0, 0xE0), Color32::from_rgb(0x48, 0x48, 0x48)),
+            window: pick(dark, Color32::from_rgb(0xF3, 0xF4, 0xF8), Color32::from_rgb(0x0F, 0x11, 0x20)),
+            ribbon: pick(dark, Color32::from_rgb(0xFF, 0xFF, 0xFF), Color32::from_rgb(0x17, 0x1A, 0x2B)),
+            ribbon_border: pick(dark, Color32::from_rgb(0xDF, 0xE2, 0xEC), Color32::from_rgb(0x2B, 0x2F, 0x47)),
+            text: pick(dark, Color32::from_rgb(0x14, 0x16, 0x2B), Color32::from_rgb(0xEE, 0xF0, 0xFA)),
+            text_dim: pick(dark, Color32::from_rgb(0x4A, 0x4F, 0x66), Color32::from_rgb(0xB4, 0xB9, 0xCF)),
+            text_disabled: pick(dark, Color32::from_rgb(0xA3, 0xA8, 0xBD), Color32::from_rgb(0x5A, 0x5F, 0x7A)),
+            accent: pick(dark, Color32::from_rgb(0x24, 0x1A, 0xD0), Color32::from_rgb(0x9D, 0x97, 0xFF)),
+            accent_dark: pick(dark, Color32::from_rgb(0x1A, 0x13, 0x99), Color32::from_rgb(0xB5, 0xB0, 0xFF)),
+            accent_soft: pick(dark, Color32::from_rgb(0xEC, 0xEB, 0xFD), Color32::from_rgb(0x26, 0x24, 0x4A)),
+            hover: pick(dark, Color32::from_rgb(0xE6, 0xE8, 0xF2), Color32::from_rgb(0x22, 0x26, 0x3C)),
+            pressed: pick(dark, Color32::from_rgb(0xDC, 0xDF, 0xED), Color32::from_rgb(0x2A, 0x2E, 0x48)),
+            separator: pick(dark, Color32::from_rgb(0xDF, 0xE2, 0xEC), Color32::from_rgb(0x2B, 0x2F, 0x47)),
             grid_bg: Color32::WHITE,
-            desk: pick(dark, Color32::from_rgb(0xDE, 0xDE, 0xDE), Color32::from_rgb(0x3A, 0x3A, 0x3A)),
+            desk: pick(dark, Color32::from_rgb(0xE7, 0xE9, 0xF1), Color32::from_rgb(0x0B, 0x0D, 0x19)),
             gridline: Color32::from_rgb(0xE1, 0xE1, 0xE1),
-            header_bg: pick(dark, Color32::from_rgb(0xF8, 0xF8, 0xF8), Color32::from_rgb(0x30, 0x30, 0x30)),
-            header_text: pick(dark, Color32::from_rgb(0x42, 0x42, 0x42), Color32::from_rgb(0xCC, 0xCC, 0xCC)),
-            header_line: pick(dark, Color32::from_rgb(0xD6, 0xD6, 0xD6), Color32::from_rgb(0x45, 0x45, 0x45)),
-            header_sel_bg: pick(dark, Color32::from_rgb(0xE1, 0xE1, 0xE1), Color32::from_rgb(0x45, 0x45, 0x45)),
-            header_sel_text: pick(dark, Color32::from_rgb(0x0B, 0x5E, 0x31), Color32::from_rgb(0x6F, 0xD3, 0x9A)),
-            header_all_bg: pick(dark, Color32::from_rgb(0xC8, 0xE6, 0xD3), Color32::from_rgb(0x2E, 0x55, 0x3E)),
-            sel_fill: pick(dark, Color32::from_rgba_unmultiplied(0x10, 0x7C, 0x41, 0x1C), Color32::from_rgba_unmultiplied(0x10, 0x7C, 0x41, 0x24)),
-            active_row: pick(dark, Color32::from_rgba_unmultiplied(0x10, 0x7C, 0x41, 0x2C), Color32::from_rgba_unmultiplied(0x6F, 0xD3, 0x9A, 0x30)),
-            sel_border: Color32::from_rgb(0x10, 0x7C, 0x41),
-            input_bg: pick(dark, Color32::WHITE, Color32::from_rgb(0x1F, 0x1F, 0x1F)),
-            input_border: pick(dark, Color32::from_rgb(0xD1, 0xD1, 0xD1), Color32::from_rgb(0x50, 0x50, 0x50)),
-            tab_bar: pick(dark, Color32::from_rgb(0xF3, 0xF3, 0xF3), Color32::from_rgb(0x29, 0x29, 0x29)),
-            tab_active: pick(dark, Color32::WHITE, Color32::from_rgb(0x3A, 0x3A, 0x3A)),
-            status_bar: pick(dark, Color32::from_rgb(0xF3, 0xF3, 0xF3), Color32::from_rgb(0x29, 0x29, 0x29)),
+            header_bg: pick(dark, Color32::from_rgb(0xF7, 0xF8, 0xFB), Color32::from_rgb(0x17, 0x1A, 0x2B)),
+            header_text: pick(dark, Color32::from_rgb(0x4A, 0x4F, 0x66), Color32::from_rgb(0xB4, 0xB9, 0xCF)),
+            header_line: pick(dark, Color32::from_rgb(0xD5, 0xD8, 0xE4), Color32::from_rgb(0x2B, 0x2F, 0x47)),
+            header_sel_bg: pick(dark, Color32::from_rgb(0xDC, 0xDF, 0xED), Color32::from_rgb(0x2A, 0x2E, 0x48)),
+            header_sel_text: pick(dark, Color32::from_rgb(0x1A, 0x13, 0x99), Color32::from_rgb(0xB5, 0xB0, 0xFF)),
+            header_all_bg: pick(dark, Color32::from_rgb(0xDC, 0xDA, 0xF9), Color32::from_rgb(0x34, 0x31, 0x6A)),
+            sel_fill: pick(dark, Color32::from_rgba_unmultiplied(0x24, 0x1A, 0xD0, 0x1C), Color32::from_rgba_unmultiplied(0x24, 0x1A, 0xD0, 0x24)),
+            active_row: pick(dark, Color32::from_rgba_unmultiplied(0x24, 0x1A, 0xD0, 0x2C), Color32::from_rgba_unmultiplied(0x9D, 0x97, 0xFF, 0x30)),
+            sel_border: Color32::from_rgb(0x24, 0x1A, 0xD0),
+            input_bg: pick(dark, Color32::WHITE, Color32::from_rgb(0x0F, 0x11, 0x20)),
+            input_border: pick(dark, Color32::from_rgb(0xC9, 0xCC, 0xDA), Color32::from_rgb(0x6E, 0x74, 0x93)),
+            tab_bar: pick(dark, Color32::from_rgb(0xF3, 0xF4, 0xF8), Color32::from_rgb(0x0F, 0x11, 0x20)),
+            tab_active: pick(dark, Color32::from_rgb(0xFF, 0xFF, 0xFF), Color32::from_rgb(0x1E, 0x22, 0x36)),
+            status_bar: pick(dark, Color32::from_rgb(0xF3, 0xF4, 0xF8), Color32::from_rgb(0x0F, 0x11, 0x20)),
             cell_text: Color32::BLACK,
-            menu_bg: pick(dark, Color32::WHITE, Color32::from_rgb(0x30, 0x30, 0x30)),
+            menu_bg: pick(dark, Color32::WHITE, Color32::from_rgb(0x1E, 0x22, 0x36)),
             shadow: pick(dark, Color32::from_black_alpha(40), Color32::from_black_alpha(90)),
             danger: pick(dark, Color32::from_rgb(0xC4, 0x2B, 0x1C), Color32::from_rgb(0xFF, 0x95, 0x85)),
             error_check_green: pick(dark, Color32::from_rgb(0x1E, 0x8E, 0x3E), Color32::from_rgb(0x4C, 0xC2, 0x6B)),
@@ -256,7 +259,7 @@ impl Tokens {
             notice_warn_border: pick(dark, Color32::from_rgb(0xF0, 0xC3, 0x6E), Color32::from_rgb(0x7A, 0x67, 0x30)),
             notice_info_bg: pick(dark, Color32::from_rgb(0xEA, 0xF2, 0xFB), Color32::from_rgb(0x24, 0x33, 0x44)),
             notice_info_border: pick(dark, Color32::from_rgb(0xB9, 0xD2, 0xEC), Color32::from_rgb(0x3B, 0x55, 0x72)),
-            on_accent: pick(dark, Color32::WHITE, rgb(0x0F2A1A)),
+            on_accent: pick(dark, Color32::WHITE, rgb(0x0F1120)),
             cat: pick(
                 dark,
                 [rgb(0x2F6FCF), rgb(0x1E8A4C), rgb(0xC8601A), rgb(0xC8372D), rgb(0x8350C8), rgb(0x13808A), rgb(0x9C6C00), rgb(0x5A6B7D)],

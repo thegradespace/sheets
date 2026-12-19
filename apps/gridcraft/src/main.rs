@@ -256,7 +256,7 @@ fn icon() -> Option<egui::IconData> {
     #[cfg(target_os = "macos")]
     let bytes = include_bytes!("../../../assets/app-icon/gridcraft-macos-512.png");
     #[cfg(not(target_os = "macos"))]
-    let bytes = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.gridcraft.png");
+    let bytes = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/com.gradespace.sheets.png");
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
 }
@@ -280,18 +280,18 @@ fn refusal_dialog(flavor: build_flavor::BuildFlavor, desktop_session: bool, maco
 /// app's event loop (Windows, X11/Wayland), and on standard error always. A headless form (`--version`
 /// on a runner) never gets here: the version query is answered before this and before any profile work.
 fn report_launch_profile_error(error: &str) {
-    eprintln!("GridCraft launch profile: {error}");
+    eprintln!("Gradespace Sheets launch profile: {error}");
     let desktop_session = cfg!(windows)
         || cfg!(target_os = "macos")
         || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
     if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
         if let Err(error) = initialize_nightly_process_identity() {
-            eprintln!("GridCraft launch profile: {error}");
+            eprintln!("Gradespace Sheets launch profile: {error}");
             return;
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let _ = rfd::MessageDialog::new()
-            .set_title("GridCraft Nightly")
+            .set_title("Gradespace Sheets Nightly")
             .set_description(error)
             .set_level(rfd::MessageLevel::Error)
             .set_buttons(rfd::MessageButtons::Ok)
@@ -410,8 +410,14 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
+    // Gradespace Sheets: settings live in our own folder; the first start copies those of the
+    // program this one is based on (copied, not moved, so that program keeps its own).
+    let adopted = app_dirs::adopt_upstream_settings();
     // First, so the panic hook and every start-up warning are recorded (`logging`).
     let logger = logging::install();
+    if let Some(Err(e)) = adopted {
+        log::warn!("copying the earlier settings folder: {e}");
+    }
     // Commands catch their panics (`Session::execute`), but the default hook only prints to
     // standard error; this one sends every panic, caught or not, to the log file too, with a
     // backtrace when RUST_BACKTRACE is set.
@@ -438,20 +444,20 @@ fn main() -> eframe::Result<()> {
         && let Some(done) = craft_update::self_update::finish(&gridcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
     {
         if let Err(e) = done {
-            eprintln!("GridCraft update helper failed: {e}");
+            eprintln!("Gradespace Sheets update helper failed: {e}");
             std::process::exit(1);
         }
         return Ok(());
     }
     // Before `--` only: everything after it is a file, even one named `--version`.
     if arguments.iter().take_while(|a| *a != "--").any(|a| a == "--version" || a == "-V") {
-        println!("GridCraft {}", gridcraft_ui_egui::channel::version());
+        println!("Gradespace Sheets {}", gridcraft_ui_egui::channel::version());
         return Ok(());
     }
     // The control channel is a stable-only service: a nightly window owns no port, writes no
     // token and never inherits the stable app's `GRIDCRAFT_CONTROL_PORT`/`GRIDCRAFT_CONTROL_TOKEN`.
     if nightly_control_refused(nightly, &args) {
-        eprintln!("GridCraft Nightly: the control channel is not part of the nightly channel");
+        eprintln!("Gradespace Sheets Nightly: the control channel is not part of the nightly channel");
         std::process::exit(2);
     }
     let control_port: Option<u16> = (!nightly).then(|| std::env::var("GRIDCRAFT_CONTROL_PORT").ok().and_then(|p| p.parse().ok())).flatten();
@@ -482,11 +488,9 @@ fn main() -> eframe::Result<()> {
     }
     let mut app = SheetApp::new(session, services());
     app.watch_desktop_theme();
-    // The updater is a stable-only service: a nightly is installed, replaced and updated by the
-    // Launcher, so it never checks for one, never prompts and never writes craft-update's state.
-    if !nightly {
-        app.start_update_check();
-    }
+    // Gradespace Sheets: no update check at start (upstream starts one here for a stable build).
+    // Every check is answered locally (`updates_ui::gradespace_check`), so none ever reaches
+    // upstream's releases.
     load_prefs(&mut app);
     // Stamp the startup workbook's author from the persisted user name.
     if app.session.documents().is_empty() {
@@ -504,14 +508,14 @@ fn main() -> eframe::Result<()> {
                 && watch.previous_unclean()
             {
                 app.notice = Some(gridcraft_ui_egui::Notice {
-                    text: "The last GridCraft Nightly session did not finish cleanly. Your saved workbooks are as you left them; only unsaved changes are affected.".into(),
+                    text: "The last Gradespace Sheets Nightly session did not finish cleanly. Your saved workbooks are as you left them; only unsaved changes are affected.".into(),
                     kind: gridcraft_ui_egui::NoticeKind::Warning,
                     action: None,
                 });
                 nightly_notice_shown = true;
             }
             if unavailable {
-                log::warn!("this window shares a GridCraft Nightly profile another window owns; its exit is not recorded");
+                log::warn!("this window shares a Gradespace Sheets Nightly profile another window owns; its exit is not recorded");
             }
             *session_watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = watch;
         }
@@ -649,7 +653,7 @@ mod packaging_tests {
         assert!(mac.iter().any(|e| e == "xlsx"), "Info.plist.in extensions not found: {mac:?}");
         assert_eq!(mac, win);
         for ext in &mac {
-            assert!(FileKind::from_path(&format!("book.{ext}")).is_some(), "GridCraft doesn't open .{ext}");
+            assert!(FileKind::from_path(&format!("book.{ext}")).is_some(), "Gradespace Sheets doesn't open .{ext}");
         }
     }
 }

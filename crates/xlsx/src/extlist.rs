@@ -135,7 +135,7 @@ fn warn_dropped(cx: &mut Ctx<'_>, owner: &str, list: &[String]) {
     }
     let n = list.len();
     cx.warn(format!(
-        "{owner}: {n} Excel extension{} GridCraft does not model {} dropped ({named})",
+        "{owner}: {n} Excel extension{} Gradespace Sheets does not model {} dropped ({named})",
         if n == 1 { "" } else { "s" },
         if n == 1 { "was" } else { "were" }
     ));

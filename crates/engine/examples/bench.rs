@@ -64,7 +64,7 @@ fn run() -> R<()> {
         ("xlsx.save", xlsx_save),
         ("xlsx.open", xlsx_open),
     ];
-    println!("GridCraft calc bench: {} rows, {} reps (median / min)\n", cfg.rows, cfg.reps);
+    println!("Gradespace Sheets calc bench: {} rows, {} reps (median / min)\n", cfg.rows, cfg.reps);
     println!("{:<16} {:>10} {:>10} {:>9}  workload", "scenario", "median", "min", "cells");
     let mut results = Vec::new();
     // A failed scenario is reported and the others still run, so one regression doesn't hide

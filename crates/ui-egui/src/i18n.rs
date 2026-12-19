@@ -194,8 +194,18 @@ impl Language {
     ///
     /// A label that needs two translations (Home's text "Orientation" vs Page Layout's print
     /// "Orientation") is keyed `context|label`: English shows only the part after the `|`.
+    ///
+    /// Gradespace Sheets: the one place translated text takes our names (see `brand`). A string the
+    /// rename tool changed in the source is looked up under upstream's spelling, the key the
+    /// catalogs know it by.
     pub fn tr(self, text: &str) -> &str {
-        self.translated(text).unwrap_or_else(|| text.rsplit_once('|').map_or(text, |(_, label)| label))
+        if let Some(translated) = self.translated(text) {
+            return crate::brand::shown(translated);
+        }
+        if let Some(translated) = crate::brand::upstream_key(text).and_then(|key| self.translated(&key)) {
+            return crate::brand::kept(translated);
+        }
+        crate::brand::shown(text.rsplit_once('|').map_or(text, |(_, label)| label))
     }
 
     /// A ribbon tab's name. Where a language names the tab differently from a command with the
@@ -451,8 +461,10 @@ mod tests {
     #[test]
     fn untranslated_text_falls_back_to_english() {
         let label = |key: &'static str| key.rsplit_once('|').map_or(key, |(_, label)| label);
+        // Gradespace Sheets: English shows the key with upstream's product name replaced by ours
+        // (`brand::shown`), so a key naming GridCraft reads "Gradespace Sheets".
         for (english, _) in ja::CORE {
-            assert_eq!(Language::En.tr(english), label(english));
+            assert_eq!(Language::En.tr(english), crate::brand::shown(label(english)));
         }
         for language in Language::ALL {
             assert_eq!(language.tr("Sheet1!A1"), "Sheet1!A1");

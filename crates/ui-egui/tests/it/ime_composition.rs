@@ -64,7 +64,7 @@ fn grid_publishes_ime_request_before_the_first_keystroke() {
 #[test]
 fn grid_withholds_ime_request_when_it_does_not_own_keyboard_input() {
     let mut h = fixture();
-    h.state_mut().message = Some(("GridCraft".into(), "busy".into()));
+    h.state_mut().message = Some(("Gradespace Sheets".into(), "busy".into()));
     h.run_steps(1);
     assert!(h.output().platform_output.ime.is_none(), "a message dialog must take IME ownership away from the grid");
 }

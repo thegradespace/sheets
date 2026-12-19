@@ -107,13 +107,13 @@ fn forbidden_roots(platform: Platform, env: &impl Fn(&str) -> Option<OsString>, 
             // token folder, plus both MSI install folders (`install-policy.wxi`).
             let mut roots = ["APPDATA", "LOCALAPPDATA"]
                 .into_iter()
-                .map(|key| required_base(env, key).map(|p| p.join("GridCraft")))
+                .map(|key| required_base(env, key).map(|p| p.join("Gradespace Sheets")))
                 .collect::<Result<Vec<_>, _>>()?;
-            roots.push(required_base(env, "LOCALAPPDATA")?.join("Programs").join("ArtCraft").join("GridCraft"));
+            roots.push(required_base(env, "LOCALAPPDATA")?.join("Programs").join("Gradespace").join("Gradespace Sheets"));
             roots.push(required_base(env, "USERPROFILE")?.join(WINDOWS_TOKEN_DIR));
             for key in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
                 if let Some(base) = env(key).filter(|v| !v.is_empty()) {
-                    roots.push(absolute(PathBuf::from(base), key)?.join("ArtCraft").join("GridCraft"));
+                    roots.push(absolute(PathBuf::from(base), key)?.join("Gradespace").join("Gradespace Sheets"));
                 }
             }
             roots
@@ -126,7 +126,7 @@ fn forbidden_roots(platform: Platform, env: &impl Fn(&str) -> Option<OsString>, 
                     .collect::<Result<Vec<_>, _>>()?;
             roots.extend(["/usr/bin/gridcraft", "/usr/local/bin/gridcraft", "/opt/gridcraft"].map(PathBuf::from));
             // The stable Flatpak keeps its data in its own per-app folder.
-            roots.push(required_base(env, "HOME")?.join(".var/app/ai.storyteller.gridcraft"));
+            roots.push(required_base(env, "HOME")?.join(".var/app/com.gradespace.sheets"));
             // `gridcraft_mcp`'s token folder when no XDG runtime directory is set.
             roots.push(required_base(env, "HOME")?.join(".cache").join("gridcraft"));
             roots
@@ -135,14 +135,14 @@ fn forbidden_roots(platform: Platform, env: &impl Fn(&str) -> Option<OsString>, 
             let home = required_base(env, "HOME")?;
             let library = home.join("Library");
             vec![
-                library.join("Application Support/GridCraft"),
-                library.join("Caches/GridCraft"),
-                library.join("Caches/ai.storyteller.gridcraft"),
-                library.join("Preferences/GridCraft"),
-                library.join("Preferences/ai.storyteller.gridcraft.plist"),
-                library.join("Saved Application State/ai.storyteller.gridcraft.savedState"),
-                home.join("Applications/GridCraft.app"),
-                PathBuf::from("/Applications/GridCraft.app"),
+                library.join("Application Support/Gradespace Sheets"),
+                library.join("Caches/Gradespace Sheets"),
+                library.join("Caches/com.gradespace.sheets"),
+                library.join("Preferences/Gradespace Sheets"),
+                library.join("Preferences/com.gradespace.sheets.plist"),
+                library.join("Saved Application State/com.gradespace.sheets.savedState"),
+                home.join("Applications/Gradespace Sheets.app"),
+                PathBuf::from("/Applications/Gradespace Sheets.app"),
             ]
         }
     };
@@ -377,7 +377,7 @@ mod tests {
         // Windows: APPDATA\GridCraft (settings and logs), LOCALAPPDATA\GridCraft, the per-user
         // and per-machine install folders and the control-token folder.
         for key in ["APPDATA", "LOCALAPPDATA"] {
-            let stable = PathBuf::from(fixture.get(key).unwrap()).join("GridCraft");
+            let stable = PathBuf::from(fixture.get(key).unwrap()).join("Gradespace Sheets");
             for candidate in [stable.clone(), stable.join("nightly")] {
                 assert!(fixture.check(Platform::Windows, &candidate).unwrap_err().contains("overlap"), "{key}");
             }
@@ -385,15 +385,15 @@ mod tests {
         }
         assert!(
             fixture
-                .check(Platform::Windows, &PathBuf::from(fixture.get("LOCALAPPDATA").unwrap()).join("Programs/ArtCraft/GridCraft/nightly"))
+                .check(Platform::Windows, &PathBuf::from(fixture.get("LOCALAPPDATA").unwrap()).join("Programs/Gradespace/Gradespace Sheets/nightly"))
                 .is_err()
         );
         assert!(fixture.check(Platform::Windows, &fixture.home().join(".gridcraft/nightly")).is_err());
         for key in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
             let base = fixture.root.join(format!("machine {key}"));
             fixture.env.insert(key.into(), base.clone().into_os_string());
-            assert!(fixture.check(Platform::Windows, &base.join("ArtCraft/GridCraft/nightly")).is_err(), "{key}");
-            assert!(!base.join("ArtCraft/GridCraft").exists());
+            assert!(fixture.check(Platform::Windows, &base.join("Gradespace/Gradespace Sheets/nightly")).is_err(), "{key}");
+            assert!(!base.join("Gradespace/Gradespace Sheets").exists());
         }
         // Linux: the four XDG folders, then the stable Flatpak row and the token folder.
         for key in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
@@ -408,15 +408,15 @@ mod tests {
             }
             assert_eq!(std::fs::read(stable.join("stable-sentinel")).unwrap(), b"stable bytes");
         }
-        assert!(fixture.check(Platform::Linux, &fixture.home().join(".var/app/ai.storyteller.gridcraft/data")).is_err());
+        assert!(fixture.check(Platform::Linux, &fixture.home().join(".var/app/com.gradespace.sheets/data")).is_err());
         assert!(fixture.check(Platform::Linux, &fixture.home().join(".var/app/ai.storyteller.launcher/nightly")).is_ok());
         assert!(fixture.check(Platform::Linux, Path::new("/usr/bin/gridcraft/../gridcraft-nightly")).is_err(), "parent traversal is refused");
         // macOS: the four Library rows and the bundle itself.
         for suffix in [
-            "Application Support/GridCraft",
-            "Caches/GridCraft",
-            "Preferences/GridCraft",
-            "Saved Application State/ai.storyteller.gridcraft.savedState",
+            "Application Support/Gradespace Sheets",
+            "Caches/Gradespace Sheets",
+            "Preferences/Gradespace Sheets",
+            "Saved Application State/com.gradespace.sheets.savedState",
         ] {
             assert!(fixture.check(Platform::Mac, &fixture.home().join("Library").join(suffix).join("nightly")).is_err(), "{suffix}");
         }
@@ -433,10 +433,10 @@ mod tests {
             fixture
                 .check(
                     Platform::Linux,
-                    &PathBuf::from(fixture.get("LOCALAPPDATA").unwrap()).join("Programs/ArtCraft/ArtCraftLauncher/nightly/gridcraft")
+                    &PathBuf::from(fixture.get("LOCALAPPDATA").unwrap()).join("Programs/Gradespace/ArtCraftLauncher/nightly/gridcraft")
                 )
                 .is_ok(),
-            "the Launcher's own folder is not GridCraft's install"
+            "the Launcher's own folder is not Gradespace Sheets' install"
         );
     }
 
@@ -462,13 +462,13 @@ mod tests {
     #[test]
     fn mac_fences_the_whole_bundle_not_just_its_macos_folder() {
         let mut fixture = Fixture::new();
-        fixture.exe = fixture.root.join("install/GridCraft Nightly.app/Contents/MacOS/GridCraft");
+        fixture.exe = fixture.root.join("install/Gradespace Sheets Nightly.app/Contents/MacOS/Gradespace Sheets");
         std::fs::create_dir_all(fixture.exe.parent().unwrap()).unwrap();
         std::fs::write(&fixture.exe, b"fixture executable, never run").unwrap();
         let inside_resources = fixture.exe.parent().unwrap().parent().unwrap().join("Resources/profile");
         assert!(fixture.check(Platform::Mac, &inside_resources).unwrap_err().contains("overlap"));
         assert!(!inside_resources.exists());
-        assert!(fixture.check(Platform::Mac, &fixture.home().join("Library/Application Support/ArtCraft/nightly/profiles/gridcraft")).is_ok());
+        assert!(fixture.check(Platform::Mac, &fixture.home().join("Library/Application Support/Gradespace/nightly/profiles/gridcraft")).is_ok());
     }
 
     #[test]
@@ -478,7 +478,7 @@ mod tests {
         fixture.env.insert("XDG_CACHE_HOME".into(), "relative/cache".into());
         assert!(fixture.check(Platform::Linux, &candidate).unwrap_err().contains("absolute"));
         fixture.env.remove("XDG_CACHE_HOME");
-        fixture.env.insert("FLATPAK_ID".into(), "ai.storyteller.gridcraft".into());
+        fixture.env.insert("FLATPAK_ID".into(), "com.gradespace.sheets".into());
         assert!(fixture.check(Platform::Linux, &candidate).unwrap_err().contains("Flatpak"));
         fixture.env.remove("FLATPAK_ID");
         fixture.env.remove("HOME");
@@ -493,9 +493,9 @@ mod tests {
         for (id, accepted) in [
             (gridcraft_ui_egui::channel::NIGHTLY_PACKAGE_ID, true),
             // The stable Flatpak, and a lookalike that only shares the prefix, stay refused.
-            ("ai.storyteller.gridcraft", false),
+            ("com.gradespace.sheets", false),
             ("ai.storyteller.gridcraft.nightly-v1", false),
-            ("io.github.other.Gridcraft", false),
+            ("io.github.other.Gradespace Sheets", false),
         ] {
             fixture.env.insert("FLATPAK_ID".into(), id.into());
             let result = fixture.check(Platform::Linux, &root);

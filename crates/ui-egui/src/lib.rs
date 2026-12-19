@@ -6,16 +6,23 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
-/// GridCraft as craft-update knows it, with its 128 px icon and accent colour: the update
-/// prompt shows both, and an AppImage's menu entry gets the icon.
+/// Gradespace Sheets as craft-update knows it, with its 128 px icon and accent colour: the update
+/// prompt shows both, and an AppImage's menu entry gets the icon. Our name, maker, repository and
+/// package id, so nothing the updater writes or shows names upstream's (it never contacts any
+/// server: see `updates_ui::gradespace_check`).
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png")),
-    accent: Some([0x1f, 0x9d, 0x55]),
+    name: brand::PRODUCT,
+    repo: "thegradespace/sheets",
+    developer: brand::COMPANY,
+    bundle_id_override: Some(brand::APP_ID),
+    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/com.gradespace.sheets.png")),
+    accent: Some(brand::ACCENT),
     ..craft_update::suite::GRIDCRAFT
 };
 
 pub mod backstage;
+pub mod brand;
 mod border_preview;
 mod capture;
 mod cell_pictures;

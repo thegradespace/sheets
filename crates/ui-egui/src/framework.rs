@@ -31,7 +31,7 @@ use crate::SheetApp;
 pub use craft_ui::shell::embed::before_ui;
 
 /// The id every OS window of the app carries, as the main window's builder sets it.
-const APP_ID: &str = "ai.storyteller.gridcraft";
+const APP_ID: &str = "com.gradespace.sheets";
 
 /// The scripts of the interface languages, for the font stack.
 static SCRIPTS: I18nScripts = I18nScripts;
@@ -66,8 +66,8 @@ pub fn install_headless(ctx: &egui::Context) {
 /// Who GridCraft is to the framework's dialogs (the update dialogs show its name and icon).
 pub(crate) fn host() -> Arc<Host> {
     Arc::new(
-        Host::builder(AppInfo { id: "gridcraft", name: "GridCraft", version: env!("CARGO_PKG_VERSION") })
-            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.gridcraft.png"))
+        Host::builder(AppInfo { id: "gridcraft", name: "Gradespace Sheets", version: env!("CARGO_PKG_VERSION") })
+            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/com.gradespace.sheets.png"))
             .build(),
     )
 }
@@ -100,6 +100,10 @@ impl SheetApp {
     fn frame_input(&mut self, _output: FrameOutput) -> FrameInput {
         let mode = if self.effective_dark { craft_theme::Mode::Dark } else { craft_theme::Mode::Light };
         let mut root = RootEnv::new().mode(mode).scale(Scale::new(self.ui.zoom_factor()));
+        // Gradespace Sheets: the library's own dialogs in the Gradespace colours and shapes (`brand::theme`).
+        if let Some(theme) = crate::brand::theme() {
+            root = root.library_theme(theme);
+        }
         // GridCraft's rule for every text field, the framework's ones included (the print page's Copies): Escape
         // leaves the field, and only the next Escape reaches the view (it closes File).
         root.escape_leaves_fields = true;

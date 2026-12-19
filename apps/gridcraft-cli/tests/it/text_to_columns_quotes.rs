@@ -18,7 +18,7 @@ fn text_to_columns_preserves_doubled_quotes() {
         .arg(&script)
         .args(["--print", "A1:B1", "--csv", "--quiet"])
         .output()
-        .expect("run Gridcraft CLI");
+        .expect("run Gradespace Sheets CLI");
     std::fs::remove_file(script).expect("remove script");
     std::fs::remove_dir(dir).expect("remove temp directory");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
