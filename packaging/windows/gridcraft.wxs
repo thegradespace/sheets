@@ -152,7 +152,7 @@
     </ComponentGroup>
     <?endif?>
     <ComponentGroup Id="GridcraftFiles" Directory="INSTALLFOLDER">
-      <Component Id="GridcraftApp" Guid="0507D4B6-12FF-4882-84E1-59083E74A4EB">
+      <Component Id="GridcraftApp" Guid="FCA084F2-79B6-40E1-A1E6-87DBF67D4C62">
         <File Id="GridcraftExe" Source="$(var.BinDir)\gridcraft.exe" KeyPath="yes">
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Gradespace Sheets" Description="Gradespace Sheets spreadsheet" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="GridcraftIcon.ico" IconIndex="0" />
         </File>
