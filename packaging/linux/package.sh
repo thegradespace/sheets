@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and package GridCraft for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
+# Build and package Gradespace Sheets for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
 #
 #   $DIST/gridcraft-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
 #   $DIST/gridcraft-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
@@ -23,7 +23,7 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
-APP_ID=ai.storyteller.gridcraft
+APP_ID=com.gradespace.sheets
 
 SKIP_BUILD=0
 FORMATS="appimage deb rpm tar"
@@ -49,7 +49,7 @@ case "$ARCH" in
   aarch64 | arm64) ARCH=aarch64; DEB_ARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
-export GRIDCRAFT_MAINTAINER="${GRIDCRAFT_MAINTAINER:-GridCraft maintainers <gridcraft@storyteller.ai>}"
+export GRIDCRAFT_MAINTAINER="${GRIDCRAFT_MAINTAINER:-Gradespace Sheets maintainers <support@thegradespace.com>}"
 IS_NIGHTLY=0
 if [[ "${GRIDCRAFT_BUILD_CHANNEL:-}" == nightly-v1 || "$VERSION" == *-nightly* ]]; then
   IS_NIGHTLY=1
@@ -63,7 +63,7 @@ if [[ -n "$ARCH_TAR_DIR" && "$IS_NIGHTLY" != 1 ]]; then
   exit 2
 fi
 
-echo "==> GridCraft $VERSION for Linux $ARCH ($FORMATS, channel=${GRIDCRAFT_BUILD_CHANNEL:-stable})"
+echo "==> Gradespace Sheets $VERSION for Linux $ARCH ($FORMATS, channel=${GRIDCRAFT_BUILD_CHANNEL:-stable})"
 
 if [[ "$SKIP_BUILD" = 0 ]]; then
   if [[ -n "${CROSS_TARGET:-}" ]]; then
@@ -115,7 +115,7 @@ nightly_launcher() {
   local destination="$1" real_bin="$2"
   cat >"$destination" <<LAUNCHER
 #!/bin/sh
-# GridCraft Nightly. The launch profile, not an environment variable, names its data folder.
+# Gradespace Sheets Nightly. The launch profile, not an environment variable, names its data folder.
 set -eu
 if [ -z "\${XDG_DATA_HOME:-}" ] && [ -z "\${HOME:-}" ]; then
   echo "gridcraft-nightly: XDG_DATA_HOME and HOME are both unset, so there is no Nightly data folder" >&2
@@ -143,7 +143,7 @@ if has tar; then
     TAR_DESK="$WORK/tar/$BASENAME/share/applications/$APP_ID.desktop"
     sed -e "s#^Exec=gridcraft\([[:space:]]\|$\)#Exec=gridcraft-nightly\1#" \
         -e "s|^TryExec=gridcraft$|TryExec=gridcraft-nightly|" \
-        -e "s|^Name=GridCraft$|Name=GridCraft Nightly|" \
+        -e "s|^Name=Gradespace Sheets$|Name=Gradespace Sheets Nightly|" \
         -e '/^MimeType=/d' \
         "$TAR_DESK" >"$TAR_DESK.tmp"
     mv "$TAR_DESK.tmp" "$TAR_DESK"
@@ -190,12 +190,12 @@ if has deb || has rpm; then
     sed -e "s#^Exec=gridcraft\([[:space:]]\|$\)#Exec=$NFPM_BIN\1#" \
         -e "s|^TryExec=gridcraft$|TryExec=$NFPM_BIN|" \
         -e "s|^Icon=$APP_ID$|Icon=$NIGHTLY_DESK_ID|" \
-        -e "s|^Name=GridCraft$|Name=GridCraft Nightly|" \
+        -e "s|^Name=Gradespace Sheets$|Name=Gradespace Sheets Nightly|" \
         -e '/^MimeType=/d' \
         "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop" >"$NFPM_STAGE/usr/share/applications/$NIGHTLY_DESK_ID.desktop"
     rm -f "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop"
     sed -e "s|<id>$APP_ID</id>|<id>$NIGHTLY_DESK_ID</id>|g" \
-        -e "s|<name>GridCraft</name>|<name>GridCraft Nightly</name>|g" \
+        -e "s|<name>Gradespace Sheets</name>|<name>Gradespace Sheets Nightly</name>|g" \
         -e "s|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|<launchable type=\"desktop-id\">$NIGHTLY_DESK_ID.desktop</launchable>|g" \
         -e "s|<icon type=\"stock\">$APP_ID</icon>|<icon type=\"stock\">$NIGHTLY_DESK_ID</icon>|g" \
         -e "s|<binary>gridcraft</binary>|<binary>$NFPM_BIN</binary>|g" \
@@ -259,7 +259,7 @@ if has appimage; then
     printf '%s  %s\n' "$sha256" "$path" | sha256sum -c -
     return
   }
-  APPDIR="$WORK/GridCraft.AppDir"
+  APPDIR="$WORK/GradespaceSheets.AppDir"
   cp -R "$STAGE" "$APPDIR"
   if [[ "$IS_NIGHTLY" = 1 ]]; then
     # A script, not the stable symlink: AppRun starts the GUI through its launch profile, and the
@@ -270,7 +270,7 @@ if has appimage; then
     sed -e "s#^Exec=gridcraft\([[:space:]]\|$\)#Exec=gridcraft-nightly\1#" \
         -e "s|^TryExec=gridcraft$|TryExec=gridcraft-nightly|" \
         -e "s|^Icon=$APP_ID$|Icon=$APPIMAGE_ID|" \
-        -e "s|^Name=GridCraft$|Name=GridCraft Nightly|" \
+        -e "s|^Name=Gradespace Sheets$|Name=Gradespace Sheets Nightly|" \
         -e '/^MimeType=/d' \
         "$APPDIR/usr/share/applications/$APP_ID.desktop" >"$APPDIR/usr/share/applications/$APPIMAGE_ID.desktop"
     rm -f "$APPDIR/usr/share/applications/$APP_ID.desktop"
@@ -327,7 +327,7 @@ if has appimage; then
   # fetch only the blocks that changed in a newer release, through the .zsync published next to
   # each AppImage on GitHub Releases. `latest` is the newest published release that is not a
   # pre-release. A fork's builds point at its own releases through GITHUB_REPOSITORY.
-  REPO="${GITHUB_REPOSITORY:-storytold/gridcraft}"
+  REPO="${GITHUB_REPOSITORY:-thegradespace/sheets}"
   UPDATE_ARGS=()
   if [[ "$IS_NIGHTLY" = 0 ]]; then
     UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|gridcraft-*-linux-$ARCH.AppImage.zsync"

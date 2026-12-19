@@ -1,5 +1,5 @@
 <#
-Excel open check: saves workbooks with GridCraft, opens each result in real Excel (COM) and records per
+Excel open check: saves workbooks with Gradespace Sheets, opens each result in real Excel (COM) and records per
 file whether Excel loads it as it is or has to repair it (docs/file-format-parity.md, "Excel open check").
 
   check.ps1 -Cli C:\gridcraft\gridcraft-cli.exe [-Inputs C:\workbooks] [-Out C:\out] [-Csv result.csv]
@@ -8,7 +8,7 @@ file whether Excel loads it as it is or has to repair it (docs/file-format-parit
 Files saved:
   - every .xlsx / .xlsm in -Inputs, opened and saved with `gridcraft-cli run --in --out` (the original
     is opened in Excel too, so a file Excel itself dislikes or loads slowly is told apart from a
-    GridCraft regression);
+    Gradespace Sheets regression);
   - every *.jsonl scenario next to this script (one feature each), run on the Sales sample.
 
 Each file is opened read-only with CorruptLoad = xlNormalLoad (0), so a part Excel would repair is a

@@ -94,7 +94,7 @@ class MovedTreeLauncher(unittest.TestCase):
         (self.root / "appdir/usr/bin/gridcraft").unlink()
         missing = run([str(launcher)], cwd=self.root, env=self.env, check=False)
         self.assertEqual(missing.returncode, 2)
-        self.assertIn("no GridCraft binary", missing.stderr)
+        self.assertIn("no Gradespace Sheets binary", missing.stderr)
         self.assertFalse(self.data.exists(), "a refused launch creates no data folder")
 
     def test_the_launcher_is_portable_shell(self):
@@ -105,7 +105,7 @@ class MovedTreeLauncher(unittest.TestCase):
 
 
 class CanonicalTarLauncher(unittest.TestCase):
-    """The plain nightly tar's entrypoint: the shared template, rendered for GridCraft."""
+    """The plain nightly tar's entrypoint: the shared template, rendered for Gradespace Sheets."""
 
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -155,7 +155,7 @@ class CanonicalTarLauncher(unittest.TestCase):
                                  self.prefix(self.data / TAR_PROFILE) + ["<--version>"])
 
     def test_a_launcher_profile_argv_passes_through_unchanged(self):
-        # The ArtCraft Launcher names its own profile and per-install root; the app validates the pair.
+        # The Gradespace Suite names its own profile and per-install root; the app validates the pair.
         launcher = self.install()
         argv = ["--launch-profile", "nightly-v1", "--profile-root", str(self.root / "launcher root"), "--", "book.xlsx"]
         self.assertEqual(run([str(launcher), *argv], cwd=self.root, env=self.env).stdout.splitlines(),
@@ -262,7 +262,7 @@ class StagedFormats(unittest.TestCase):
         self.assertIn("Exec=gridcraft-nightly %F\n", text)
         self.assertIn("TryExec=gridcraft-nightly\n", text)
         self.assertIn("StartupWMClass=ai.storyteller.gridcraft.nightly-v1\n", text)
-        self.assertIn("Name=GridCraft Nightly\n", text)
+        self.assertIn("Name=Gradespace Sheets Nightly\n", text)
         self.assertNotIn("MimeType=", text)
         metainfo = (work / "nfpm-root/usr/share/metainfo/ai.storyteller.gridcraft.nightly-v1.metainfo.xml").read_text()
         self.assertNotIn("<mediatype>", metainfo)
@@ -275,12 +275,12 @@ class StagedFormats(unittest.TestCase):
             names = {member.name.split("/", 1)[-1] for member in tar.getmembers()}
             launcher = tar.extractfile("gridcraft-%s-linux-x86_64/bin/gridcraft-nightly" % NIGHTLY_VERSION).read().decode()
             binary = tar.extractfile("gridcraft-%s-linux-x86_64/bin/gridcraft" % NIGHTLY_VERSION).read().decode()
-            desktop = tar.extractfile("gridcraft-%s-linux-x86_64/share/applications/ai.storyteller.gridcraft.desktop" % NIGHTLY_VERSION).read().decode()
+            desktop = tar.extractfile("gridcraft-%s-linux-x86_64/share/applications/com.gradespace.sheets.desktop" % NIGHTLY_VERSION).read().decode()
         self.assertIn("bin/gridcraft", names)
         self.assertEqual(binary, RECORDER)
         self.assertEqual(launcher, LAUNCHER.read_text())
         self.assertIn("Exec=gridcraft-nightly %F\n", desktop)
-        self.assertIn("Name=GridCraft Nightly\n", desktop)
+        self.assertIn("Name=Gradespace Sheets Nightly\n", desktop)
         self.assertNotIn("MimeType=", desktop)
 
     def test_a_stable_tree_is_unchanged(self):
@@ -294,7 +294,7 @@ class StagedFormats(unittest.TestCase):
         rendered = (self.root / "rendered.yaml").read_text()
         self.assertNotIn("gridcraft-nightly", rendered)
         self.assertIn(f"src: {stage}/usr/bin/gridcraft\n", rendered)
-        desktop = (stage / "usr/share/applications/ai.storyteller.gridcraft.desktop").read_text()
+        desktop = (stage / "usr/share/applications/com.gradespace.sheets.desktop").read_text()
         self.assertIn("Exec=gridcraft %F\n", desktop)
         self.assertIn("MimeType=", desktop)
         with tarfile.open(self.dist / "gridcraft-0.19.1-linux-x86_64.tar.gz") as tar:
@@ -314,7 +314,7 @@ class StagedFormats(unittest.TestCase):
             APPIMAGETOOL=str(tool),
             APPIMAGE_RUNTIME=str(self.stubs / "runtime"),
         )
-        appdir = work / "GridCraft.AppDir"
+        appdir = work / "GradespaceSheets.AppDir"
         self.assertTrue(self.executable(appdir / "AppRun"))
         self.assertEqual((appdir / "AppRun").read_text(), LAUNCHER.read_text(), "AppRun is the launcher, not a symlink")
         self.assertFalse((appdir / "AppRun").is_symlink())

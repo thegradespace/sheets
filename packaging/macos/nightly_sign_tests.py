@@ -275,7 +275,7 @@ class Checks(unittest.TestCase):
         for broken in (DETAILS.replace("flags=0x10000(runtime)", "flags=0x0(none)"),
                        DETAILS.replace("Timestamp=23 Nov 2026\n", "Signed Time=23 Nov 2026\n"),
                        "Identifier=gridcraft-1234\nSignature=adhoc\nTeamIdentifier=not set\n",
-                       DETAILS.replace("ai.storyteller.gridcraft.nightly", "ai.storyteller.gridcraft"),
+                       DETAILS.replace("ai.storyteller.gridcraft.nightly", "com.gradespace.sheets"),
                        DETAILS.replace("ai.storyteller.gridcraft.nightly", "aiXstorytellerXgridcraftXnightly")):
             with self.subTest(broken=broken):
                 self.assertNotEqual(lib("mac_nightly_check_signature", broken, TEAM)[0], 0)

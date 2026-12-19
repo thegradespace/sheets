@@ -1,5 +1,5 @@
 #!/bin/sh
-# GridCraft Nightly launcher for a moved tree: an AppImage (AppRun and usr/bin), the plain nightly
+# Gradespace Sheets Nightly launcher for a moved tree: an AppImage (AppRun and usr/bin), the plain nightly
 # tar, or a distro tarball's usr/bin. The launch profile is the only data root a nightly build
 # accepts, so this is what keeps a Nightly run out of the stable app's settings, prefs and logs.
 set -eu
@@ -17,7 +17,7 @@ for candidate in "$here/usr/bin/gridcraft" "$here/gridcraft-bin" "$here/gridcraf
   fi
 done
 if [ -z "$real" ]; then
-  echo "gridcraft-nightly: no GridCraft binary beside $0 (usr/bin/gridcraft, gridcraft-bin)" >&2
+  echo "gridcraft-nightly: no Gradespace Sheets binary beside $0 (usr/bin/gridcraft, gridcraft-bin)" >&2
   exit 2
 fi
 # A bare version query and the Launcher's own protocol pass straight through: neither needs a data

@@ -1,5 +1,5 @@
 #!/bin/sh
-# GridCraft Nightly for the Arch handoff: the GUI lives in .gridcraft-nightly/ beside this
+# Gradespace Sheets Nightly for the Arch handoff: the GUI lives in .gridcraft-nightly/ beside this
 # launcher. The launch profile is the only data root a nightly build accepts, and it holds the
 # settings, logs, the control token and the session record, so no XDG variable has to move.
 set -eu

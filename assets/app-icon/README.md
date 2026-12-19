@@ -1,28 +1,15 @@
-# GridCraft app icon (PLACEHOLDER)
+# Gradespace Sheets app icon
 
-**This icon is temporary.** Every Crafting App's icon is an engraved creature portrait that the
-product owner makes; GridCraft's hasn't been made yet.
-Until it is, this placeholder stands in: a simple ledger page with a header row, a row-number
-column, a selected cell with its fill handle and a double rule under a total, on a full-bleed
-GridCraft-green tile. It is original geometry written by hand for this repository, deliberately
-not modelled on any vendor's spreadsheet logo (no letters, no "X", no overlapping panels).
+The Gradespace family's icon on the app's own colour: the white Gradespace ring and bar on a green
+tile (`#17804A` to `#0B4A2A`), with a grid inside the ring, drawn in a pale green (`#C4F0D6`).
+It is original geometry written by hand for this repository (`gridcraft.svg`); every other file
+here is rendered from it by `scripts/gs-icons.py`. The file names keep upstream's `gridcraft`
+spelling because the build scripts and packaging look for them.
 
-When the owner's art arrives, replace `gridcraft.svg`, run `packaging/icons.sh`, update this
-README (provenance, creature) and the rows in `ATTRIBUTION.md`, and drop the word placeholder.
+The interface itself keeps the Gradespace blue accent; the green is the icon's only.
 
-## Palette
-
-Exactly three colours:
-
-| Colour | Hex | Used for |
-|---|---|---|
-| Ink | `#0b0b0c` | Line work and contour |
-| Paper | `#efe9dc` | The page |
-| GridCraft green (app colour, **proposed**) | `#1f9d55` | The full-bleed field and the header cells |
-
-The app colour is a proposal pending the owner's approval: GridCraft green `#1f9d55`, with ink
-(darker) variant `#147a40` for text and accents on light backgrounds. It differs from
-DesignCraft's `#7bb51c`.
+The Nightly files (`gridcraft-nightly.*`, `nightly-provenance.json`) are upstream's: this fork
+ships no Nightly.
 
 ## Geometry
 
@@ -39,12 +26,12 @@ body with a transparent margin.
 | `gridcraft-macos-512.png` | Runtime Dock icon on macOS (for `apps/gridcraft` to embed) |
 | `gridcraft.icns` | macOS bundle icon (`CFBundleIconFile`) |
 | `gridcraft.ico` | Windows exe icon, 16–256 px (embedded by `apps/gridcraft/build.rs`) |
-| `hicolor/<size>/apps/ai.storyteller.gridcraft.png` | Linux icon theme, 16–512 px; the 256 px one is also the runtime window icon on Windows and Linux |
-| `hicolor/scalable/apps/ai.storyteller.gridcraft.svg` | Linux scalable icon |
+| `hicolor/<size>/apps/com.gradespace.sheets.png` | Linux icon theme, 16–512 px; the 256 px one is also the runtime window icon on Windows and Linux |
+| `hicolor/scalable/apps/com.gradespace.sheets.svg` | Linux scalable icon |
 | `LICENSE.txt` | MIT OR Apache-2.0 |
 
-The app ID is `ai.storyteller.gridcraft`. It's used for the hicolor icon names, the Wayland app
-ID and `packaging/linux/ai.storyteller.gridcraft.desktop`.
+The app ID is `com.gradespace.sheets`. It's used for the hicolor icon names, the Wayland app
+ID and `packaging/linux/com.gradespace.sheets.desktop`.
 
 ## Regenerate
 

@@ -1,7 +1,7 @@
 {
   "id": "gridcraft",
-  "name": "GridCraft",
-  "upgradeCode": "5511327B-F305-41BE-92D0-EB84944E7C4D",
+  "name": "Gradespace Sheets",
+  "upgradeCode": "073B1E1F-25BA-4BC6-A653-D97E942836D0",
   "sources": [
     "gridcraft.wxs"
   ],
@@ -21,127 +21,127 @@
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.Workbook",
+      "Software\\Classes\\GradespaceSheets.Workbook",
       "",
-      "GridCraft Workbook"
+      "Gradespace Sheets Workbook"
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.Workbook\\DefaultIcon",
+      "Software\\Classes\\GradespaceSheets.Workbook\\DefaultIcon",
       "",
       "\"[#GridcraftExe]\",0"
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.Workbook\\shell\\open\\command",
+      "Software\\Classes\\GradespaceSheets.Workbook\\shell\\open\\command",
       "",
       "\"[#GridcraftExe]\" \"%1\""
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.TextData",
+      "Software\\Classes\\GradespaceSheets.TextData",
       "",
-      "GridCraft Text Data"
+      "Gradespace Sheets Text Data"
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.TextData\\DefaultIcon",
+      "Software\\Classes\\GradespaceSheets.TextData\\DefaultIcon",
       "",
       "\"[#GridcraftExe]\",0"
     ],
     [
       "-1",
-      "Software\\Classes\\GridCraft.TextData\\shell\\open\\command",
+      "Software\\Classes\\GradespaceSheets.TextData\\shell\\open\\command",
       "",
       "\"[#GridcraftExe]\" \"%1\""
     ],
     [
       "-1",
       "Software\\Classes\\.xlsx\\OpenWithProgids",
-      "GridCraft.Workbook",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook",
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
       "Software\\Classes\\.xlsm\\OpenWithProgids",
-      "GridCraft.Workbook",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook",
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
       "Software\\Classes\\.xlsb\\OpenWithProgids",
-      "GridCraft.Workbook",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook",
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
       "Software\\Classes\\.ods\\OpenWithProgids",
-      "GridCraft.Workbook",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook",
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
       "Software\\Classes\\.csv\\OpenWithProgids",
-      "GridCraft.TextData",
-      "GridCraft.TextData"
+      "GradespaceSheets.TextData",
+      "GradespaceSheets.TextData"
     ],
     [
       "-1",
       "Software\\Classes\\.tsv\\OpenWithProgids",
-      "GridCraft.TextData",
-      "GridCraft.TextData"
+      "GradespaceSheets.TextData",
+      "GradespaceSheets.TextData"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities",
+      "Software\\Gradespace Sheets\\Capabilities",
       "ApplicationName",
-      "GridCraft"
+      "Gradespace Sheets"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities",
+      "Software\\Gradespace Sheets\\Capabilities",
       "ApplicationDescription",
       "Open-source spreadsheet for .xlsx, CSV and TSV files"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities\\FileAssociations",
+      "Software\\Gradespace Sheets\\Capabilities\\FileAssociations",
       ".xlsx",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities\\FileAssociations",
+      "Software\\Gradespace Sheets\\Capabilities\\FileAssociations",
       ".xlsm",
-      "GridCraft.Workbook"
+      "GradespaceSheets.Workbook"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities\\FileAssociations",
+      "Software\\Gradespace Sheets\\Capabilities\\FileAssociations",
       ".csv",
-      "GridCraft.TextData"
+      "GradespaceSheets.TextData"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Capabilities\\FileAssociations",
+      "Software\\Gradespace Sheets\\Capabilities\\FileAssociations",
       ".tsv",
-      "GridCraft.TextData"
+      "GradespaceSheets.TextData"
     ],
     [
       "-1",
       "Software\\RegisteredApplications",
-      "GridCraft",
-      "Software\\GridCraft\\Capabilities"
+      "Gradespace Sheets",
+      "Software\\Gradespace Sheets\\Capabilities"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Installer",
+      "Software\\Gradespace Sheets\\Installer",
       "DesktopShortcut",
       "[DESKTOPSHORTCUT]"
     ],
     [
       "-1",
-      "Software\\GridCraft\\Installer",
+      "Software\\Gradespace Sheets\\Installer",
       "DesktopShortcutComponent",
       "#1"
     ]

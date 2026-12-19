@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repackage a GridCraft Linux tarball as a single-file Flatpak bundle:
+# Repackage a Gradespace Sheets Linux tarball as a single-file Flatpak bundle:
 #
 #   $DIST/gridcraft-<version>-linux-<arch>.flatpak
 #
@@ -11,12 +11,12 @@
 # `appstreamcli compose`; the freedesktop runtime and SDK named in the manifest are
 # installed per-user from Flathub. Unless --no-test, the bundle is then installed per-user and
 # `gridcraft-cli --version` is run inside the sandbox as a smoke test.
-# Manifest: packaging/linux/flatpak/ai.storyteller.gridcraft.bundle.yml.
+# Manifest: packaging/linux/flatpak/com.gradespace.sheets.bundle.yml.
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
-APP_ID=ai.storyteller.gridcraft
+APP_ID=com.gradespace.sheets
 FLATPAK_ID="$APP_ID"
 # The remote indexes both app IDs on the stable ref branch; IDs isolate installations.
 FLATPAK_BRANCH=stable
@@ -51,7 +51,7 @@ for tool in flatpak flatpak-builder; do
   command -v "$tool" >/dev/null || { echo "error: $tool not found (apt install flatpak flatpak-builder librsvg2-common)" >&2; exit 1; }
 done
 
-echo "==> GridCraft $VERSION Flatpak bundle for $ARCH from $(basename "$TARBALL")"
+echo "==> Gradespace Sheets $VERSION Flatpak bundle for $ARCH from $(basename "$TARBALL")"
 
 WORK="$CARGO_TARGET_DIR/flatpak-bundle"
 rm -rf "$WORK"
@@ -64,7 +64,7 @@ if [[ "$FLATPAK_ID" != "$APP_ID" ]]; then
   # the manifest's one command name the launcher instead of the binary.
   cat >"$WORK/stage/bin/gridcraft-nightly" <<'LAUNCHER'
 #!/bin/sh
-# GridCraft Nightly inside its own Flatpak: the launch profile is this app's private data folder.
+# Gradespace Sheets Nightly inside its own Flatpak: the launch profile is this app's private data folder.
 set -eu
 if [ -z "${XDG_DATA_HOME:-}" ] && [ -z "${HOME:-}" ]; then
   echo "gridcraft-nightly: XDG_DATA_HOME and HOME are both unset, so there is no Nightly data folder" >&2
@@ -82,13 +82,13 @@ LAUNCHER
   sed -e "s#^Exec=gridcraft\([[:space:]]\|$\)#Exec=gridcraft-nightly\1#" \
       -e "s|^TryExec=gridcraft$|TryExec=gridcraft-nightly|" \
       -e "s|^Icon=$APP_ID$|Icon=$FLATPAK_ID|" \
-      -e "s|^Name=GridCraft$|Name=GridCraft Nightly|" \
+      -e "s|^Name=Gradespace Sheets$|Name=Gradespace Sheets Nightly|" \
       -e "s|^StartupWMClass=.*|StartupWMClass=$FLATPAK_ID|" \
       -e '/^MimeType=/d' \
       "$WORK/stage/share/applications/$APP_ID.desktop" >"$WORK/stage/share/applications/$FLATPAK_ID.desktop"
   rm -f "$WORK/stage/share/applications/$APP_ID.desktop"
   sed -e "s|<id>$APP_ID</id>|<id>$FLATPAK_ID</id>|g" \
-      -e "s|<name>GridCraft</name>|<name>GridCraft Nightly</name>|g" \
+      -e "s|<name>Gradespace Sheets</name>|<name>Gradespace Sheets Nightly</name>|g" \
       -e "s|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|<launchable type=\"desktop-id\">$FLATPAK_ID.desktop</launchable>|g" \
       -e "s|<icon type=\"stock\">$APP_ID</icon>|<icon type=\"stock\">$FLATPAK_ID</icon>|g" \
       -e "s|<binary>gridcraft</binary>|<binary>gridcraft-nightly</binary>|g" \

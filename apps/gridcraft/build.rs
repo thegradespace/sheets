@@ -52,10 +52,10 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
-        .set("ProductName", if nightly { "GridCraft Nightly" } else { "GridCraft" })
-        .set("FileDescription", if nightly { "GridCraft Nightly spreadsheet" } else { "GridCraft spreadsheet" })
-        .set("CompanyName", "Learning Machines LLC")
-        .set("LegalCopyright", "Copyright (c) the GridCraft authors. MIT OR Apache-2.0.")
+        .set("ProductName", if nightly { "Gradespace Sheets Nightly" } else { "Gradespace Sheets" })
+        .set("FileDescription", if nightly { "Gradespace Sheets Nightly spreadsheet" } else { "Gradespace Sheets spreadsheet" })
+        .set("CompanyName", "Gradespace Ltd")
+        .set("LegalCopyright", "Copyright (c) the GridCraft authors and Gradespace Ltd. MIT OR Apache-2.0.")
         .set("OriginalFilename", "gridcraft.exe")
         .set("InternalName", "gridcraft");
     if nightly {
