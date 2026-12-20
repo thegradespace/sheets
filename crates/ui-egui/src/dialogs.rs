@@ -1146,6 +1146,10 @@ impl Dialog {
                 app.run_or_alert("review.showComments", json!({"on": true}));
                 return None;
             }
+            "explain" | "assistant" => {
+                crate::assistant::open(app);
+                return None;
+            }
             "watch" | "selectionPane" | "formatChart" => {
                 app.grid.pane = Some(
                     match name {

@@ -21,6 +21,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     ..craft_update::suite::GRIDCRAFT
 };
 
+pub mod assistant;
 pub mod backstage;
 mod border_preview;
 pub mod brand;
@@ -157,6 +158,8 @@ pub struct UiState {
     /// [`INTERFACE_SCALE_MIN`]..=[`INTERFACE_SCALE_MAX`]; a malformed saved value reads as 100.
     #[serde(deserialize_with = "lenient_interface_scale")]
     pub interface_scale: u16,
+    /// Explain this: which service answers and whether to ask before sending. No key is here.
+    pub assistant: assistant::AssistantPrefs,
 }
 
 pub const INTERFACE_SCALE_MIN: u16 = 75;
@@ -192,6 +195,7 @@ impl Default for UiState {
             keytip_invoke_next: None,
             language: i18n::Language::En,
             interface_scale: 100,
+            assistant: assistant::AssistantPrefs::default(),
         }
     }
 }
@@ -368,6 +372,8 @@ pub struct SheetApp {
     pub framework_dialogs: craft_ui::dialog::DialogHost,
     /// Who GridCraft is to the framework's dialogs.
     framework_host: std::sync::Arc<craft_host::Host>,
+    /// Explain this: the Assistant pane's state (never saved).
+    pub assistant: assistant::Pane,
 }
 
 /// Strips the engine's error prefixes for message boxes.

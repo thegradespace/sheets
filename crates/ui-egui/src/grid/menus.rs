@@ -162,6 +162,12 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     [("Edit Hyperlink…", "ui:insertLink"), ("Open Hyperlink", "ui:openLink"), ("Remove Hyperlink", "edit.clearHyperlinks")],
                 );
             }
+            // Explain this: on a cell with a formula, first in the menu.
+            let has_formula =
+                app.session.active().is_some_and(|d| d.wb.active().and_then(|sh| sh.cell(d.selection.active)).is_some_and(|c| c.formula.is_some()));
+            if has_formula {
+                items.splice(0..0, [("Explain This Formula", "ui:explain"), ("-", "")]);
+            }
             if show_details_offered(app)
                 && let Some(i) = items.iter().position(|(_, id)| *id == "data.sortDescending")
             {
@@ -192,6 +198,7 @@ pub(super) fn context_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                             }
                         }
                         "ui:pickList" => app.open_dialog("pickList", json!({})),
+                        "ui:explain" => crate::assistant::open(app),
                         "ui:filterValue" => {
                             if let Some(d) = app.session.active() {
                                 let a = d.selection.active;
@@ -424,7 +431,12 @@ pub(super) fn object_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
             }
             items.push(("Delete", "object.delete"));
             if kind == "chart" {
-                items.extend([("-", ""), ("Select Data…", "ui:selectData"), ("Format Chart Area…", "ui:formatChart")]);
+                items.extend([
+                    ("-", ""),
+                    ("Explain This Chart", "ui:explain"),
+                    ("Select Data…", "ui:selectData"),
+                    ("Format Chart Area…", "ui:formatChart"),
+                ]);
             }
             let lang = crate::i18n::current(ui.ctx());
             for (label, action) in items {
@@ -437,6 +449,7 @@ pub(super) fn object_menu(app: &mut SheetApp, ui: &mut egui::Ui) {
                     match action {
                         "ui:selectData" => app.open_dialog("selectData", json!({"chart": id})),
                         "ui:formatChart" => app.grid.pane = Some("formatChart".into()),
+                        "ui:explain" => crate::assistant::open(app),
                         "ui:editText" => app.open_dialog("formatControl", json!({"id": id, "textOnly": true})),
                         "ui:assignAction" => app.open_dialog("assignAction", json!({"id": id})),
                         "ui:formatControl" => app.open_dialog("formatControl", json!({"id": id})),

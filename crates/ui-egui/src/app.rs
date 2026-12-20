@@ -91,6 +91,7 @@ impl SheetApp {
             updates_rt: Default::default(),
             framework_dialogs: Default::default(),
             framework_host: crate::framework::host(),
+            assistant: crate::assistant::Pane::default(),
         }
     }
 

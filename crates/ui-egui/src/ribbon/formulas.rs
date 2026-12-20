@@ -211,6 +211,9 @@ pub(super) fn formulas(app: &mut SheetApp, ui: &mut Ui) {
     if big_button(ui, Icon::Search, "Watch\nWindow", "Watch Window", false).clicked() {
         app.grid.pane = Some("watch".into());
     }
+    if big_button(ui, Icon::Info, "Explain\nThis", "Explain the selected formula or chart in plain words", false).clicked() {
+        crate::assistant::open(app);
+    }
     sep(ui);
     let co = big_button(ui, Icon::Calc, "Calculation\nOptions", "Calculation Options", true);
     for sequence in keytip_table::group_extension(app.keytips.prefix().unwrap_or_default(), &["formulas.calculationOptions"]) {
