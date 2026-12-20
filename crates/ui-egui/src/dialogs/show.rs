@@ -182,8 +182,21 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
         _ => 380.0,
     };
     let window_id = egui::Id::unique("dialog").with(&d.name);
+    // A question that must be answered dims the sheet behind it and gets room around its words.
+    // Other dialogs stay undimmed: many of them pick cells from the sheet while open.
+    let question = d.name == "saveChanges";
+    if question {
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("dialog_scrim")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.min).show(ctx, |ui| {
+            ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(if app.ui.dark { 150 } else { 90 }));
+        });
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, window_id));
+    }
+    let frame = egui::Frame::window(&ctx.global_style());
+    let frame = if question { frame.inner_margin(egui::Margin::same(16)) } else { frame };
     let window = egui::Window::new(app.ui.language.tr(&d.title))
         .id(window_id)
+        .frame(frame)
         .collapsible(false)
         .resizable(false)
         .default_width(width)
@@ -363,16 +376,31 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                 }
                 "saveChanges" => {
                     ui.label(format!("Do you want to save the changes you made to {}?", d.values.get("title").and_then(Json::as_str).unwrap_or("this workbook")));
+                    ui.label("Your changes will be lost if you don't save them.");
+                    ui.add_space(10.0);
                     let quitting = d.values.get("quit").and_then(Json::as_bool) == Some(true);
+                    // Don't Save stands apart at the start; Cancel and Save (the filled, safe answer) end the row.
+                    let t = crate::theme::Tokens::get(ui.ctx());
+                    let size = vec2(88.0, 30.0);
+                    let mut answer = None;
                     ui.horizontal(|ui| {
-                        for (label, answer) in
-                            [("Don't Save", crate::SaveAnswer::DontSave), ("Cancel", crate::SaveAnswer::Cancel), ("Save", crate::SaveAnswer::Save)]
-                        {
-                            if ui.button(label).clicked() && app.answer_save_changes(answer, quitting, ui.ctx()) {
-                                open = false;
-                            }
+                        if ui.add(egui::Button::new("Don't Save").min_size(size)).clicked() {
+                            answer = Some(crate::SaveAnswer::DontSave);
                         }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(egui::Button::new(egui::RichText::new("Save").color(t.on_accent)).fill(t.accent).min_size(size)).clicked() {
+                                answer = Some(crate::SaveAnswer::Save);
+                            }
+                            if ui.add(egui::Button::new("Cancel").min_size(size)).clicked() {
+                                answer = Some(crate::SaveAnswer::Cancel);
+                            }
+                        });
                     });
+                    if let Some(answer) = answer
+                        && app.answer_save_changes(answer, quitting, ui.ctx())
+                    {
+                        open = false;
+                    }
                 }
                 "start" => {
                     ui.heading("Start a new workbook");

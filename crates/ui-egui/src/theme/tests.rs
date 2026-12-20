@@ -489,3 +489,39 @@ fn fedora_package_folders_are_searched_after_the_other_linux_layouts() {
     let noto = mono.iter().position(|p| p == "/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf");
     assert!(noto.is_some() && noto.unwrap_or(0) + 1 == mono.len(), "Fedora's default Noto Sans Mono must be the last resort: {mono:?}");
 }
+
+/// WCAG contrast ratio of two opaque colours.
+fn wcag(a: egui::Color32, b: egui::Color32) -> f32 {
+    let lum = |c: egui::Color32| {
+        let ch = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (hi, lo) = if lum(a) > lum(b) { (lum(a), lum(b)) } else { (lum(b), lum(a)) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[test]
+fn text_and_control_outlines_meet_wcag_aa_in_light_and_dark() {
+    // Text needs 4.5:1 (WCAG 1.4.3); the outline that says "this is a button or a field" needs
+    // 3:1 against what it sits on (1.4.11). The light outline was 1.6:1 on a white dialog.
+    for t in [super::Tokens::light(), super::Tokens::dark()] {
+        let mode = if t.window.r() < 0x80 { "dark" } else { "light" };
+        let surfaces =
+            [("window", t.window), ("ribbon", t.ribbon), ("menu", t.menu_bg), ("field", t.input_bg), ("hover", t.hover), ("pressed", t.pressed)];
+        for (ink_name, ink) in [("text", t.text), ("dim text", t.text_dim)] {
+            for (name, bg) in surfaces {
+                let c = wcag(ink, bg);
+                assert!(c >= 4.5, "{mode}: {ink_name} on {name} is {c:.2}:1");
+            }
+        }
+        let c = wcag(t.on_accent, t.accent);
+        assert!(c >= 4.5, "{mode}: the primary button's label is {c:.2}:1");
+        for (name, bg) in [("window", t.window), ("field", t.input_bg), ("menu", t.menu_bg)] {
+            let c = wcag(t.input_border, bg);
+            assert!(c >= 3.0, "{mode}: the control outline on the {name} is {c:.2}:1");
+        }
+    }
+}

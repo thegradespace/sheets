@@ -245,7 +245,8 @@ impl Tokens {
             active_row: pick(dark, Color32::from_rgba_unmultiplied(0x24, 0x1A, 0xD0, 0x2C), Color32::from_rgba_unmultiplied(0x4F, 0x8C, 0xFF, 0x30)),
             sel_border: Color32::from_rgb(0x24, 0x1A, 0xD0),
             input_bg: pick(dark, Color32::WHITE, Color32::from_rgb(0x0F, 0x11, 0x20)),
-            input_border: pick(dark, Color32::from_rgb(0xC9, 0xCC, 0xDA), Color32::from_rgb(0x6E, 0x74, 0x93)),
+            // The theme's control edge: 3:1 against the field and the dialog it sits on (WCAG 1.4.11).
+            input_border: pick(dark, Color32::from_rgb(0x85, 0x8A, 0xA3), Color32::from_rgb(0x6E, 0x74, 0x93)),
             tab_bar: pick(dark, Color32::from_rgb(0xF3, 0xF4, 0xF8), Color32::from_rgb(0x0F, 0x11, 0x20)),
             tab_active: pick(dark, Color32::from_rgb(0xFF, 0xFF, 0xFF), Color32::from_rgb(0x1E, 0x22, 0x36)),
             status_bar: pick(dark, Color32::from_rgb(0xF3, 0xF4, 0xF8), Color32::from_rgb(0x0F, 0x11, 0x20)),
@@ -355,6 +356,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         v.widgets.hovered.weak_bg_fill = t.hover;
         v.widgets.active.weak_bg_fill = t.pressed;
+        // A dialog's title band and an open menu's button: egui's own grey is not a theme colour.
+        v.widgets.open.weak_bg_fill = t.pressed;
         v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.input_border);
         // 0.37 raises the default widget corner radii; GridCraft keeps its 0.36 shape (#8617).
         v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(2);
