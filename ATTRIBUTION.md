@@ -198,5 +198,6 @@ Arabic PDF text uses Noto Sans Arabic from the optional [craft-fonts build input
 
 | File | Source | Licence | Use |
 | --- | --- | --- | --- |
-| `crates/ui-egui/fonts/Figtree-{Regular,SemiBold}.ttf` | The Figtree Project Authors, https://github.com/google/fonts/tree/main/ofl/figtree (static weights cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Figtree.txt`) | interface text |
+| `crates/ui-egui/fonts/Figtree-Regular.ttf` | The Figtree Project Authors, https://github.com/google/fonts/tree/main/ofl/figtree (static weights cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Figtree.txt`) | interface text |
+| `crates/ui-egui/fonts/Figtree-SemiBold.ttf` | The Figtree Project Authors, https://github.com/google/fonts/tree/main/ofl/figtree (static weights cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Figtree.txt`) | interface text |
 | `crates/ui-egui/fonts/Jost-SemiBold.ttf` | The Jost Project Authors (indestructible type*), https://github.com/google/fonts/tree/main/ofl/jost (static weight cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Jost.txt`) | page titles |
