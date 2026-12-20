@@ -241,7 +241,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             egui::Frame::NONE.inner_margin(egui::Margin { left: 44, right: 32, top: 26, bottom: 32 }).show(ui, |ui| {
                 ui.set_max_width(CONTENT_W);
                 let heading = if bs.page == Page::Home { home::greeting() } else { bs.page.label() };
-                ui.label(RichText::new(lang.tr(heading)).font(theme::ui_font(28.0)).color(t.text));
+                ui.label(RichText::new(lang.tr(heading)).font(theme::heading(28.0)).color(t.text));
                 ui.add_space(18.0);
                 match bs.page {
                     Page::Home => home::home(app, ui, &mut bs, &mut out),

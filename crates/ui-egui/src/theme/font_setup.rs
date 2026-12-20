@@ -66,6 +66,36 @@ pub fn ui_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(UI.into()))
 }
 
+/// The family Gradespace page titles draw in ([`heading`]).
+pub const HEADING: &str = "heading";
+
+/// Page titles, in Jost.
+pub fn heading(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(HEADING.into()))
+}
+
+/// The Gradespace interface faces (SIL Open Font License, `fonts/OFL-*.txt`): Figtree leads the
+/// interface roles, so the system face and the rest of each chain are fallbacks for what Figtree
+/// lacks; Jost SemiBold leads [`HEADING`]. Cells keep their own fonts.
+fn brand_faces(fonts: &mut FontDefinitions) {
+    for (name, bytes) in [
+        ("Figtree Regular", &include_bytes!("../../fonts/Figtree-Regular.ttf")[..]),
+        ("Figtree SemiBold", &include_bytes!("../../fonts/Figtree-SemiBold.ttf")[..]),
+        ("Jost SemiBold", &include_bytes!("../../fonts/Jost-SemiBold.ttf")[..]),
+    ] {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(FontData::from_static(bytes)));
+    }
+    let lead = |fonts: &mut FontDefinitions, family: &str, face: &str| {
+        let chain = fonts.families.entry(FontFamily::Name(family.into())).or_default();
+        chain.retain(|n| n != face);
+        chain.insert(0, face.to_owned());
+    };
+    lead(fonts, UI, "Figtree Regular");
+    lead(fonts, UI_BOLD, "Figtree SemiBold");
+    let bold = fonts.families.get(&FontFamily::Name(UI_BOLD.into())).cloned().unwrap_or_default();
+    fonts.families.insert(FontFamily::Name(HEADING.into()), std::iter::once("Jost SemiBold".to_owned()).chain(bold).collect());
+}
+
 pub fn ui_bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(UI_BOLD.into()))
 }
@@ -518,6 +548,7 @@ pub(super) fn font_definitions_impl(
         fonts.families.insert(FontFamily::Name(role.into()), chain);
         bound.push(role.to_string());
     }
+    brand_faces(&mut fonts);
     // Interface text (formula bar, name box, dialogs) falls back to the cell font before the
     // script faces: whatever a cell can draw, the formula bar can draw too, even where no script
     // fallback face was found (#349: macOS UI font without Hebrew, cells in Arial with it).

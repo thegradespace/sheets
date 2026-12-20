@@ -451,7 +451,7 @@ fn show_page(ui: &mut Ui, t: &Tokens, lang: Language, page: &PageSpec, searching
     let top = ui.cursor().top();
     let left = ui.max_rect().left();
     ui.spacing_mut().item_spacing.y = 4.0;
-    ui.label(RichText::new(&page.title).font(theme::ui_bold(20.0)).color(t.text));
+    ui.label(RichText::new(&page.title).font(theme::heading(20.0)).color(t.text));
     ui.label(RichText::new(lang.tr(page.page.description())).font(theme::ui_font(13.5)).color(t.text_dim));
     let has_rows = page.groups.iter().any(|g| !g.rows.is_empty());
     if has_rows && !searching {

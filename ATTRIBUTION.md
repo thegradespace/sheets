@@ -193,3 +193,10 @@ Generated-in-code art is original and has no file to list: the icons still drawn
 | `crates/ui-egui/icons/zoom.svg` | Phosphor Icons, adapted by Gradespace Ltd | https://github.com/phosphor-icons/core (2.1.1, `magnifying-glass-plus`) | MIT (licence text in crates/ui-egui/icons/LICENSE-phosphor.txt) | soft duotone UI icon |
 
 Arabic PDF text uses Noto Sans Arabic from the optional [craft-fonts build input](https://github.com/storytold/craft-fonts), pinned by the release workflow. Author: The Noto Project Authors. Licence: SIL Open Font License 1.1. Native unbundled export uses an installed Noto Sans Arabic face. No new asset file is committed.
+
+## Interface fonts
+
+| File | Source | Licence | Use |
+| --- | --- | --- | --- |
+| `crates/ui-egui/fonts/Figtree-{Regular,SemiBold}.ttf` | The Figtree Project Authors, https://github.com/google/fonts/tree/main/ofl/figtree (static weights cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Figtree.txt`) | interface text |
+| `crates/ui-egui/fonts/Jost-SemiBold.ttf` | The Jost Project Authors (indestructible type*), https://github.com/google/fonts/tree/main/ofl/jost (static weight cut from the variable font) | SIL Open Font License 1.1 (`crates/ui-egui/fonts/OFL-Jost.txt`) | page titles |
