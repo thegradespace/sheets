@@ -22,6 +22,7 @@ mod data;
 mod find;
 mod format_cells;
 mod insert_function;
+pub(crate) mod look;
 mod names;
 mod paste;
 mod ref_edit;

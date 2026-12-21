@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::show::build_params;
 use super::show::{form_fields, ok_cancel};
-use super::{Dialog, Field, Json, SheetApp, json, vec2};
+use super::{Dialog, Field, Json, SheetApp, json};
 
 /// Initial values of the Data Validation form: the rule stored on the active cell, so OK without
 /// edits keeps it; a plain list rule when the cell has none.
@@ -175,9 +175,7 @@ pub(super) fn advanced_filter_form(app: &SheetApp, ui: &mut egui::Ui, d: &mut Di
     }
     d.fields.push(Check { key: "unique", label: "Unique rows only" });
     form_fields(app, ui, d);
-    // Constrain the button row: the shared right-to-left layout otherwise
-    // consumes the window's remaining height instead of fitting the buttons.
-    ui.allocate_ui(vec2(ui.available_width(), ui.spacing().interact_size.y + 8.0), |ui| ok_cancel(ui, confirm, open));
+    ok_cancel(ui, confirm, open);
 }
 
 // Custom Sort lives in its own module; `show` reaches it from here.

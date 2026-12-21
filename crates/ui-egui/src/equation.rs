@@ -251,20 +251,23 @@ pub fn editor(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &m
             ui.painter().text(card.center(), egui::Align2::CENTER_CENTER, hint, theme::ui_font(12.0), t.sheet_control_text);
         }
     }
-    ui.add_space(8.0);
     let valid = pv.result.as_ref().is_ok_and(|l| !l.items.is_empty());
     let cmd_enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let ok = ui.add_enabled(valid, egui::Button::new(egui::RichText::new("OK").color(t.on_accent)).fill(t.accent).min_size(vec2(64.0, 0.0)));
-        if ok.clicked() || (valid && cmd_enter) {
-            *confirm = true;
-        }
-        if ui.add(egui::Button::new("Cancel").min_size(vec2(64.0, 0.0))).clicked() {
-            *open = false;
-        }
-        let verb = if d.command == Some("equation.edit") { "apply" } else { "insert" };
-        ui.label(egui::RichText::new(format!("\u{2318}/Ctrl+Enter to {verb}")).small().color(t.text_dim));
-    });
+    crate::dialogs::look::footer(
+        ui,
+        |_| {},
+        |ui| {
+            let ok = crate::dialogs::look::primary(ui, valid, "OK");
+            if ok.clicked() || (valid && cmd_enter) {
+                *confirm = true;
+            }
+            if crate::dialogs::look::secondary(ui, true, "Cancel").clicked() {
+                *open = false;
+            }
+            let verb = if d.command == Some("equation.edit") { "apply" } else { "insert" };
+            ui.label(egui::RichText::new(format!("\u{2318}/Ctrl+Enter to {verb}")).small().color(t.text_dim));
+        },
+    );
 }
 
 /// The gallery's layouts, made once (guarded, like every layout) the first time the menu opens.

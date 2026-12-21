@@ -1,4 +1,4 @@
-use super::{Dialog, Field, Json, Key, SheetApp, Stroke, json, theme, vec2};
+use super::{Dialog, Field, Json, Key, SheetApp, json, look, vec2};
 
 /// Paste Special as Excel lays it out: Paste and Operation each in two columns of options, Skip
 /// blanks and Transpose side by side, and Paste Link as a button that pastes at once. The options
@@ -7,7 +7,6 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
     let lang = app.ui.language;
     // L, the Paste Link button's access key, pastes at once as the button does.
     let link_now = d.values.remove(PASTE_LINK_NOW).is_some_and(|v| v == json!(true));
-    let t = theme::Tokens::get(ui.ctx());
     type Choice = (&'static str, &'static str, Vec<(&'static str, &'static str)>);
     let choices: Vec<Choice> = d
         .fields
@@ -18,10 +17,8 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
         })
         .collect();
     for (key, label, options) in choices {
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(lang.tr(label)).strong());
-        egui::Frame::new().stroke(Stroke::new(1.0, t.separator)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+        look::section(ui, lang.tr(label));
+        look::card(ui, |ui| {
             let cur = d.values.get(key).and_then(Json::as_str).unwrap_or("").to_string();
             // Column by column, as Excel fills them.
             let rows = options.len().div_ceil(2);
@@ -40,10 +37,10 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
                 }
             });
         });
+        look::gap(ui);
     }
-    ui.add_space(8.0);
     // In the same columns as the options above.
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(11, 0)).show(ui, |ui| {
+    look::card(ui, |ui| {
         egui::Grid::new("paste_special_checks").num_columns(2).min_col_width(200.0).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
             for (key, label) in [("skipBlanks", "Skip blanks"), ("transpose", "Transpose (E)")] {
                 let mut b = d.values.get(key).and_then(Json::as_bool).unwrap_or(false);
@@ -54,26 +51,30 @@ pub(super) fn paste_special(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialo
             ui.end_row();
         });
     });
-    ui.add_space(8.0);
-    ui.separator();
-    ui.horizontal(|ui| {
-        // Excel's Paste Link pastes references to the copied cells straight away.
-        if ui.button(lang.tr("Paste Link")).on_hover_text(lang.tr("Paste formulas that refer to the copied cells")).clicked() || link_now {
-            d.values.insert("what".into(), json!("all"));
-            d.values.insert("operation".into(), json!("none"));
-            d.values.insert("link".into(), json!(true));
-            *confirm = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ok = ui.add(egui::Button::new(egui::RichText::new(format!("   {}   ", lang.tr("OK"))).color(t.on_accent)).fill(t.accent));
+    let mut link = link_now;
+    look::footer(
+        ui,
+        |ui| {
+            // Excel's Paste Link pastes references to the copied cells straight away.
+            link |=
+                look::secondary(ui, true, lang.tr("Paste Link")).on_hover_text(lang.tr("Paste formulas that refer to the copied cells")).clicked();
+        },
+        |ui| {
+            let ok = look::primary(ui, true, format!("   {}   ", lang.tr("OK")));
             if ok.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                 *confirm = true;
             }
-            if ui.button(format!(" {} ", lang.tr("Cancel"))).clicked() {
+            if look::secondary(ui, true, format!(" {} ", lang.tr("Cancel"))).clicked() {
                 *open = false;
             }
-        });
-    });
+        },
+    );
+    if link {
+        d.values.insert("what".into(), json!("all"));
+        d.values.insert("operation".into(), json!("none"));
+        d.values.insert("link".into(), json!(true));
+        *confirm = true;
+    }
 }
 
 /// Set by the Paste Link access key for the next frame of the dialog, which then pastes.

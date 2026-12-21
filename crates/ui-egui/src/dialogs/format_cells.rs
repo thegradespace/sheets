@@ -1,5 +1,5 @@
 use super::show::ok_cancel;
-use super::{Dialog, SheetApp, json, theme};
+use super::{Dialog, SheetApp, json, look, theme};
 
 /// Draws the six-tab Format Cells editor (number, alignment, font, border, fill, protection); the Number tab shows a sample preview, and the style draft updates.
 pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool) {
@@ -7,24 +7,22 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
     // labels are translated. The Fill tab is keyed by context: the Alignment tab's "Fill" is a
     // different word in some languages.
     let lang = app.ui.language;
-    ui.horizontal(|ui| {
-        for (tab, key) in [
-            ("Number", "Number"),
-            ("Alignment", "Alignment"),
-            ("Font", "Font"),
-            ("Border", "Border"),
-            ("Fill", "Format Cells|Fill"),
-            ("Protection", "Protection"),
-        ] {
-            if ui.selectable_label(d.tab == tab, lang.tr(key)).clicked() {
-                d.tab = tab.to_string();
-            }
-        }
-    });
-    ui.separator();
+    const TABS: [(&str, &str); 6] = [
+        ("Number", "Number"),
+        ("Alignment", "Alignment"),
+        ("Font", "Font"),
+        ("Border", "Border"),
+        ("Fill", "Format Cells|Fill"),
+        ("Protection", "Protection"),
+    ];
+    let labels = TABS.map(|(_, key)| lang.tr(key));
+    let shown = TABS.iter().position(|(tab, _)| d.tab == *tab).unwrap_or(0);
+    if let Some((tab, _)) = look::segments(ui, "formatCells", &labels, shown).and_then(|at| TABS.get(at)) {
+        d.tab = (*tab).to_string();
+    }
     let mut st: gridcraft_engine::model::Style = d.values.get("style").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let sample = app.session.active().and_then(|doc| doc.wb.active().map(|s| s.value(doc.selection.active))).unwrap_or_default();
-    match d.tab.as_str() {
+    look::card(ui, |ui| match d.tab.as_str() {
         "Number" => {
             let mut code = st.num_fmt.as_str().to_string();
             ui.columns(2, |cols| {
@@ -85,6 +83,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                     ui.radio_value(&mut st.align.h, h, lang.tr(n));
                 }
             });
+            look::divider(ui);
             ui.label(egui::RichText::new(lang.tr("Vertical")).strong());
             ui.horizontal_wrapped(|ui| {
                 for (v, n) in [
@@ -97,6 +96,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                     ui.radio_value(&mut st.align.v, v, lang.tr(n));
                 }
             });
+            look::divider(ui);
             ui.label(egui::RichText::new(lang.tr("Reading direction")).strong());
             ui.horizontal_wrapped(|ui| {
                 for (order, name) in
@@ -108,6 +108,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                     }
                 }
             });
+            look::divider(ui);
             let mut indent = st.align.indent as f32;
             ui.add(egui::Slider::new(&mut indent, 0.0..=15.0).text(lang.tr("Indent")));
             st.align.indent = indent as u8;
@@ -130,7 +131,8 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                 ui.checkbox(&mut st.font.strike, lang.tr("Strikethrough"));
             });
             use gridcraft_engine::model::{Underline, VertAlign};
-            ui.horizontal(|ui| {
+            look::divider(ui);
+            ui.horizontal_wrapped(|ui| {
                 for (u, n) in [
                     (Underline::None, "None"),
                     (Underline::Single, "Single"),
@@ -146,6 +148,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                 ui.radio_value(&mut st.font.vert, VertAlign::Superscript, lang.tr("Superscript"));
                 ui.radio_value(&mut st.font.vert, VertAlign::Subscript, lang.tr("Subscript"));
             });
+            look::divider(ui);
             ui.label(lang.tr("Color:"));
             let colors = app.session.active().map(|doc| doc.wb.theme.colors).unwrap_or_default();
             if let Some(c) = crate::widgets::color_palette(ui, &colors, lang.tr("Automatic")) {
@@ -198,6 +201,7 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
                 });
             }
             let theme = app.session.active().map(|doc| &doc.wb.theme).cloned().unwrap_or_default();
+            look::divider(ui);
             crate::border_preview::sample(ui, &st.borders, &theme);
         }
         "Fill" => {
@@ -214,15 +218,11 @@ pub(super) fn format_cells(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog
         "Protection" => {
             ui.checkbox(&mut st.protection.locked, lang.tr("Locked"));
             ui.checkbox(&mut st.protection.hidden, lang.tr("Hidden"));
-            ui.label(
-                egui::RichText::new(
-                    lang.tr("Locking cells or hiding formulas has no effect until you protect the worksheet (Review › Protect Sheet)."),
-                )
-                .small(),
-            );
+            look::divider(ui);
+            look::note(ui, lang.tr("Locking cells or hiding formulas has no effect until you protect the worksheet (Review › Protect Sheet)."));
         }
         _ => {}
-    }
+    });
     if let Ok(v) = serde_json::to_value(&st) {
         d.values.insert("style".into(), v);
     }

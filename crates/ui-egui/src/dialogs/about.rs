@@ -1,17 +1,14 @@
-use super::Dialog;
+use super::{Dialog, look};
 
 /// Help ▸ About GridCraft: the app, its contributors and the AI models that helped. The credits
 /// are compiled in (`crate::credits`, docs/contributors.md).
 pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
-    ui.horizontal(|ui| {
-        for tab in ["About", "Contributors", "Models"] {
-            if ui.selectable_label(d.tab == tab, tab).clicked() {
-                d.tab = tab.to_string();
-            }
-        }
-    });
-    ui.separator();
-    match d.tab.as_str() {
+    const TABS: [&str; 3] = ["About", "Contributors", "Models"];
+    let shown = TABS.iter().position(|tab| d.tab == *tab).unwrap_or(0);
+    if let Some(tab) = look::segments(ui, "about", &TABS, shown).and_then(|at| TABS.get(at)) {
+        d.tab = (*tab).to_string();
+    }
+    look::card(ui, |ui| match d.tab.as_str() {
         "Contributors" => crate::credits::contributors_ui(ui),
         "Models" => crate::credits::models_ui(ui),
         _ => {
@@ -30,5 +27,5 @@ pub(super) fn about(ui: &mut egui::Ui, d: &mut Dialog) {
             ui.add_space(4.0);
             ui.label(egui::RichText::new(crate::brand::COPYRIGHT).small());
         }
-    }
+    });
 }

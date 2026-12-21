@@ -1,6 +1,7 @@
 //! Conditional formatting dialogs: the rules manager, and the New / Edit Formatting Rule editor
 //! with its 2- and 3-colour scale stops.
 
+use super::look;
 use super::show::{ok_cancel_enabled, track_pick};
 use super::{Dialog, Json, RefPick, SheetApp, json};
 use egui::{Color32, Sense, Stroke, StrokeKind, vec2};
@@ -17,35 +18,37 @@ pub(super) fn manage_rules(app: &mut SheetApp, ui: &mut egui::Ui) {
     // serialised every rule and journaled a step 60 times a second.
     let count = app.session.active().and_then(|d| d.wb.active()).map_or(0, |sh| sh.cond_formats.len());
     if count == 0 {
-        ui.label("There are no conditional formatting rules on this sheet.");
+        look::card(ui, |ui| ui.label("There are no conditional formatting rules on this sheet."));
         return;
     }
     let mut action: Option<Json> = None;
     let mut edit: Option<(usize, Json)> = None;
     let row_height = ui.spacing().interact_size.y;
-    egui::ScrollArea::both().max_height(LIST_HEIGHT).auto_shrink([false, true]).show_rows(ui, row_height, count, |ui, rows| {
-        let Some(sh) = app.session.active().and_then(|d| d.wb.active()) else { return };
-        for i in rows {
-            let Some(cf) = sh.cond_formats.get(i) else { break };
-            let rule = serde_json::to_value(&cf.rule).unwrap_or(Json::Null);
-            let kind = rule.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
-            let ranges = cf.ranges.iter().map(|r| r.a1()).collect::<Vec<_>>().join(",");
-            ui.horizontal(|ui| {
-                ui.label(format!("{}. {kind}  applies to {ranges}", i + 1));
-                if kind.contains("ColorScale") && ui.small_button(lang.tr("Edit")).clicked() {
-                    edit = Some((i, rule.clone()));
-                }
-                if ui.small_button("▲").clicked() {
-                    action = Some(json!({"moveUp": i}));
-                }
-                if ui.small_button("▼").clicked() {
-                    action = Some(json!({"moveDown": i}));
-                }
-                if ui.small_button("Delete").clicked() {
-                    action = Some(json!({"delete": i}));
-                }
-            });
-        }
+    look::card(ui, |ui| {
+        egui::ScrollArea::both().max_height(LIST_HEIGHT).auto_shrink([false, true]).show_rows(ui, row_height, count, |ui, rows| {
+            let Some(sh) = app.session.active().and_then(|d| d.wb.active()) else { return };
+            for i in rows {
+                let Some(cf) = sh.cond_formats.get(i) else { break };
+                let rule = serde_json::to_value(&cf.rule).unwrap_or(Json::Null);
+                let kind = rule.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
+                let ranges = cf.ranges.iter().map(|r| r.a1()).collect::<Vec<_>>().join(",");
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}. {kind}  applies to {ranges}", i + 1));
+                    if kind.contains("ColorScale") && ui.small_button(lang.tr("Edit")).clicked() {
+                        edit = Some((i, rule.clone()));
+                    }
+                    if ui.small_button("▲").clicked() {
+                        action = Some(json!({"moveUp": i}));
+                    }
+                    if ui.small_button("▼").clicked() {
+                        action = Some(json!({"moveDown": i}));
+                    }
+                    if ui.small_button("Delete").clicked() {
+                        action = Some(json!({"delete": i}));
+                    }
+                });
+            }
+        });
     });
     if let Some((i, rule)) = edit {
         app.open_dialog("newFormattingRule", json!({"edit": i, "rule": rule}));
@@ -116,18 +119,20 @@ pub(super) fn rule_params(d: &Dialog) -> Json {
 /// type this PR does not implement yet).
 pub(super) fn new_formatting_rule(ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
     let lang = crate::i18n::current(ui.ctx());
-    ui.label(lang.tr("Select a Rule Type"));
+    look::section(ui, lang.tr("Select a Rule Type"));
     let mut rule_type = d.values.get("ruleType").and_then(Json::as_str).unwrap_or("allCells").to_string();
-    for (v, label) in RULE_TYPES {
-        ui.selectable_value(&mut rule_type, (*v).to_string(), lang.tr(label));
-    }
+    look::card(ui, |ui| {
+        for (v, label) in RULE_TYPES {
+            ui.selectable_value(&mut rule_type, (*v).to_string(), lang.tr(label));
+        }
+    });
     d.values.insert("ruleType".into(), json!(rule_type));
     // Only a formula rule's box takes grid references, and it keeps the sheet and "Applies to"
     // range the dialog opened on.
     sync_rule_pick(d);
-    ui.separator();
-    ui.label(lang.tr("Edit the Rule Description"));
-    let supported = match rule_type.as_str() {
+    look::gap(ui);
+    look::section(ui, lang.tr("Edit the Rule Description"));
+    let supported = look::card(ui, |ui| match rule_type.as_str() {
         "allCells" => {
             colour_scale_editor(ui, d, lang);
             // A formula stop needs a formula: one whose value is missing, not a string, or
@@ -160,7 +165,7 @@ pub(super) fn new_formatting_rule(ui: &mut egui::Ui, d: &mut Dialog, confirm: &m
             ui.label(lang.tr("This rule type isn't available yet."));
             false
         }
-    };
+    });
     ok_cancel_enabled(ui, confirm, open, supported);
 }
 

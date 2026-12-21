@@ -1,5 +1,5 @@
 use super::show::ok_cancel;
-use super::{Color32, Dialog, Icon, Json, Sense, SheetApp, Stroke, StrokeKind, icons, json, vec2};
+use super::{Color32, Dialog, Icon, Json, Sense, SheetApp, Stroke, StrokeKind, icons, json, look, vec2};
 
 /// Every chart type the All Charts tab offers: `(type, subtype, label)` for `insert.chart`.
 const ALL_CHARTS: [(&str, &str, &str); 23] = [
@@ -60,18 +60,16 @@ fn chart_icon(t: &str) -> Icon {
 }
 
 pub(super) fn recommended_charts(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
-    ui.horizontal(|ui| {
-        for tab in ["Recommended Charts", "All Charts"] {
-            if ui.selectable_label(d.tab == tab, tab).clicked() && d.tab != tab {
-                d.tab = tab.to_string();
-                select_chart(d, 0);
-            }
-        }
-    });
-    ui.separator();
+    const TABS: [&str; 2] = ["Recommended Charts", "All Charts"];
+    let shown = TABS.iter().position(|tab| d.tab == *tab).unwrap_or(0);
+    if let Some(tab) = look::segments(ui, "charts", &TABS, shown).and_then(|at| TABS.get(at)) {
+        d.tab = (*tab).to_string();
+        select_chart(d, 0);
+    }
     let choices = chart_choices(d);
     let t = crate::theme::Tokens::get(ui.ctx());
-    ui.horizontal_top(|ui| {
+    look::card(ui, |ui| {
+        ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(190.0);
             egui::ScrollArea::vertical().id_salt("chart_choices").max_height(300.0).show(ui, |ui| {
@@ -108,6 +106,7 @@ pub(super) fn recommended_charts(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
             }
         });
     });
+    });
     ok_cancel(ui, confirm, open);
     if *confirm {
         *confirm = false;
@@ -128,40 +127,43 @@ pub(super) fn recommended_charts(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut 
 pub(super) fn select_data(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confirm: &mut bool, open: &mut bool) {
     let text = |d: &Dialog, k: &str| d.values.get(k).and_then(Json::as_str).unwrap_or("").to_string();
     let edit = |ui: &mut egui::Ui, d: &mut Dialog, key: &str, label: &str| {
-        let label = ui.label(label);
-        let mut v = text(d, key);
-        if ui.add(egui::TextEdit::singleline(&mut v).desired_width(420.0)).labelled_by(label.id).changed() {
-            d.values.insert(key.into(), json!(v));
-        }
+        look::field(ui, label, |ui, label, width| {
+            let mut v = text(d, key);
+            if ui.add(egui::TextEdit::singleline(&mut v).desired_width(width)).labelled_by(label.id).changed() {
+                d.values.insert(key.into(), json!(v));
+            }
+        });
     };
-    edit(ui, d, "range", "Chart data range:");
-    ui.add_space(6.0);
-    ui.strong("Legend Entries (Series)");
+    look::card(ui, |ui| edit(ui, d, "range", "Chart data range:"));
+    look::gap(ui);
+    look::section(ui, "Legend Entries (Series)");
     let names: Vec<String> =
         d.values.get("names").and_then(Json::as_array).map(|a| a.iter().map(|n| n.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
     let mut remove: Vec<u64> =
         d.values.get("remove").and_then(Json::as_array).map(|a| a.iter().filter_map(Json::as_u64).collect()).unwrap_or_default();
     let kept = names.len().saturating_sub(remove.len());
-    egui::ScrollArea::vertical().id_salt("series").max_height(160.0).show(ui, |ui| {
-        for (i, name) in names.iter().enumerate() {
-            let i = i as u64;
-            let removed = remove.contains(&i);
-            ui.horizontal(|ui| {
-                let label = if name.is_empty() { format!("Series{}", i + 1) } else { name.clone() };
-                ui.label(if removed { egui::RichText::new(label).strikethrough().weak() } else { egui::RichText::new(label) });
-                if removed {
-                    if ui.small_button("Keep").clicked() {
-                        remove.retain(|x| *x != i);
+    look::card(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("series").max_height(160.0).auto_shrink([false, true]).show(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                let i = i as u64;
+                let removed = remove.contains(&i);
+                ui.horizontal(|ui| {
+                    let label = if name.is_empty() { format!("Series{}", i + 1) } else { name.clone() };
+                    ui.label(if removed { egui::RichText::new(label).strikethrough().weak() } else { egui::RichText::new(label) });
+                    if removed {
+                        if ui.small_button("Keep").clicked() {
+                            remove.retain(|x| *x != i);
+                        }
+                    } else if ui.add_enabled(kept > 1, egui::Button::new("Remove").small()).clicked() {
+                        remove.push(i);
                     }
-                } else if ui.add_enabled(kept > 1, egui::Button::new("Remove").small()).clicked() {
-                    remove.push(i);
-                }
-            });
-        }
+                });
+            }
+        });
     });
     d.values.insert("remove".into(), json!(remove));
-    ui.add_space(6.0);
-    edit(ui, d, "categories", "Horizontal (Category) Axis Labels:");
+    look::gap(ui);
+    look::card(ui, |ui| edit(ui, d, "categories", "Horizontal (Category) Axis Labels:"));
     ok_cancel(ui, confirm, open);
     if *confirm {
         *confirm = false;

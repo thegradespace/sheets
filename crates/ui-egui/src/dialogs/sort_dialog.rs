@@ -6,6 +6,7 @@
 use gridcraft_engine::Selection;
 use gridcraft_engine::core::{CellRef, RangeRef, Value, col_to_letters};
 
+use super::look;
 use super::show::ok_cancel;
 use super::{Dialog, Json, Sense, SheetApp, json, vec2};
 use crate::i18n::Language;
@@ -142,7 +143,7 @@ fn toolbar_width(ctx: &egui::Context, lang: Language) -> f32 {
     let spacing = &style.spacing;
     let checkbox = spacing.icon_width + spacing.icon_spacing + text(egui::TextStyle::Body.resolve(&style), "My list has headers");
     // Five buttons and the checkbox, with the gaps between them, and the window's inner margin.
-    (buttons + arrows + checkbox + 6.0 * spacing.item_spacing.x + 2.0 * style.spacing.window_margin.left as f32 + 16.0).ceil()
+    (buttons + arrows + checkbox + 6.0 * spacing.item_spacing.x + 2.0 * 16.0 + 16.0).ceil()
 }
 
 /// The label of a column that has no header text: `Column A`, in the interface language.
@@ -257,9 +258,12 @@ pub(super) fn sort(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, confir
         let _ = app.run("selection.set", json!({"range": shown.a1()}));
     }
     ui.add_space(4.0);
-    let table_height = (ui.available_height() - 48.0).max(60.0);
-    egui::ScrollArea::vertical().max_height(table_height).min_scrolled_height(table_height).auto_shrink([false, false]).show(ui, |ui| {
-        levels_table(ui, &mut levels, &mut selected, &choices, lang);
+    // The card's own edges and the footer under it come off the height the table may take.
+    let table_height = (ui.available_height() - look::FOOTER_ROOM - 30.0).max(60.0);
+    look::card(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(table_height).min_scrolled_height(table_height).auto_shrink([false, false]).show(ui, |ui| {
+            levels_table(ui, &mut levels, &mut selected, &choices, lang);
+        });
     });
     d.list_index = selected;
     d.values.insert("levels".into(), Json::Array(levels.clone()));

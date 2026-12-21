@@ -554,16 +554,19 @@ fn options(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog) {
     let label = ui.label("Description:");
     let mut desc = d.values.get("description").and_then(Json::as_str).unwrap_or("").to_string();
     ui.add(egui::TextEdit::multiline(&mut desc).desired_rows(3).desired_width(f32::INFINITY).id_salt("macro_description")).labelled_by(label.id);
-    ui.add_space(6.0);
     let mut done = false;
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button("Cancel").clicked() {
-            done = true;
-        }
-        if ui.add_enabled(conflict.is_none(), egui::Button::new("OK")).clicked() {
-            done = save_options(app, &name, letter, &desc);
-        }
-    });
+    crate::dialogs::look::footer(
+        ui,
+        |_| {},
+        |ui| {
+            if crate::dialogs::look::primary(ui, conflict.is_none(), "OK").clicked() {
+                done = save_options(app, &name, letter, &desc);
+            }
+            if crate::dialogs::look::secondary(ui, true, "Cancel").clicked() {
+                done = true;
+            }
+        },
+    );
     d.values.insert("shortcut".into(), json!(key));
     d.values.insert("description".into(), json!(desc));
     if done {
@@ -656,22 +659,28 @@ pub fn record_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
     if let Some(p) = &problem {
         ui.label(egui::RichText::new(p).color(Tokens::get(ui.ctx()).danger));
     }
-    ui.add_space(6.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button("Cancel").clicked() {
-            *open = false;
+    let (mut ok, mut cancel) = (false, false);
+    crate::dialogs::look::footer(
+        ui,
+        |_| {},
+        |ui| {
+            ok = crate::dialogs::look::primary(ui, problem.is_none(), "OK").clicked();
+            cancel = crate::dialogs::look::secondary(ui, true, "Cancel").clicked();
+        },
+    );
+    if cancel {
+        *open = false;
+    }
+    if ok {
+        let mut p = json!({"name": name.trim(), "description": desc, "relative": app.macros.relative});
+        if !key.trim().is_empty() {
+            p["shortcut"] = json!(key.trim());
         }
-        if ui.add_enabled(problem.is_none(), egui::Button::new("OK")).clicked() {
-            let mut p = json!({"name": name.trim(), "description": desc, "relative": app.macros.relative});
-            if !key.trim().is_empty() {
-                p["shortcut"] = json!(key.trim());
-            }
-            match app.run("macro.record", p) {
-                Ok(_) => *open = false,
-                Err(e) => app.message = Some(("Record Macro".into(), crate::clean_error(&e))),
-            }
+        match app.run("macro.record", p) {
+            Ok(_) => *open = false,
+            Err(e) => app.message = Some(("Record Macro".into(), crate::clean_error(&e))),
         }
-    });
+    }
     d.values.insert("name".into(), json!(name));
     d.values.insert("shortcut".into(), json!(key));
     d.values.insert("description".into(), json!(desc));

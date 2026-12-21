@@ -1,54 +1,74 @@
-use super::{Dialog, Json, SheetApp, json};
+use super::{Dialog, Json, SheetApp, json, look};
 
 pub(super) fn spelling(app: &mut SheetApp, ui: &mut egui::Ui, d: &mut Dialog, open: &mut bool) {
     let r = d.result.clone().unwrap_or(Json::Null);
     if let Some(e) = r.get("error").and_then(Json::as_str) {
-        ui.label(app.ui.language.tr_error(e));
+        look::card(ui, |ui| ui.label(app.ui.language.tr_error(e)));
         return;
     }
     let issues = r["issues"].as_array().cloned().unwrap_or_default();
     let Some(it) = issues.get(d.list_index) else {
-        ui.label("The spelling check is complete for the entire sheet.");
-        if ui.button("OK").clicked() {
-            *open = false;
-        }
+        look::card(ui, |ui| ui.label("The spelling check is complete for the entire sheet."));
+        look::footer(
+            ui,
+            |_| {},
+            |ui| {
+                if look::primary(ui, true, "OK").clicked() {
+                    *open = false;
+                }
+            },
+        );
         return;
     };
     let word = it["word"].as_str().unwrap_or("").to_string();
     let cell = it["cell"].as_str().unwrap_or("").to_string();
-    ui.label(format!("Not in Dictionary ({cell}):"));
-    ui.label(egui::RichText::new(&word).strong().color(crate::theme::Tokens::get(ui.ctx()).danger));
-    let sugg: Vec<String> =
-        it["suggestions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    ui.label("Suggestions:");
     let mut pick = d.values.get("pick").and_then(Json::as_str).unwrap_or("").to_string();
-    for s in &sugg {
-        if ui.selectable_label(pick == *s, s).clicked() {
-            pick = s.clone();
-        }
-    }
-    if sugg.is_empty() {
-        ui.label(egui::RichText::new("(No suggestions)").italics());
-    }
-    d.values.insert("pick".into(), json!(pick.clone()));
-    let _ = app.session.run("selection.set", json!({"cell": cell}));
-    ui.horizontal(|ui| {
-        if ui.button("Ignore Once").clicked() {
-            d.list_index += 1;
-        }
-        if ui.button("Add to Dictionary").clicked() {
-            let _ = app.session.run("review.addToDictionary", json!({"word": word}));
-            d.list_index += 1;
-        }
-        if !pick.is_empty() {
-            if ui.button("Change").clicked() {
-                app.run_or_alert("review.changeSpelling", json!({"cell": cell, "word": word, "to": pick}));
-                d.list_index += 1;
+    look::card(ui, |ui| {
+        ui.label(format!("Not in Dictionary ({cell}):"));
+        ui.label(egui::RichText::new(&word).strong().color(crate::theme::Tokens::get(ui.ctx()).danger));
+        let sugg: Vec<String> =
+            it["suggestions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        look::divider(ui);
+        ui.label("Suggestions:");
+        for s in &sugg {
+            if ui.selectable_label(pick == *s, s).clicked() {
+                pick = s.clone();
             }
-            if ui.button("Change All").clicked() {
-                app.run_or_alert("review.changeSpelling", json!({"word": word, "to": pick, "all": true}));
-                d.list_index += 1;
-            }
+        }
+        if sugg.is_empty() {
+            ui.label(egui::RichText::new("(No suggestions)").italics());
         }
     });
+    d.values.insert("pick".into(), json!(pick.clone()));
+    let _ = app.session.run("selection.set", json!({"cell": cell}));
+    // What each button asks for, done once the footer is drawn.
+    let (mut ignore, mut add, mut change, mut change_all) = (false, false, false, false);
+    look::footer(
+        ui,
+        |ui| {
+            ignore = look::secondary(ui, true, "Ignore Once").clicked();
+            add = look::secondary(ui, true, "Add to Dictionary").clicked();
+        },
+        |ui| {
+            if !pick.is_empty() {
+                change_all = look::secondary(ui, true, "Change All").clicked();
+                change = look::primary(ui, true, "Change").clicked();
+            }
+        },
+    );
+    if ignore {
+        d.list_index += 1;
+    }
+    if add {
+        let _ = app.session.run("review.addToDictionary", json!({"word": word}));
+        d.list_index += 1;
+    }
+    if change {
+        app.run_or_alert("review.changeSpelling", json!({"cell": cell, "word": word, "to": pick}));
+        d.list_index += 1;
+    }
+    if change_all {
+        app.run_or_alert("review.changeSpelling", json!({"word": word, "to": pick, "all": true}));
+        d.list_index += 1;
+    }
 }

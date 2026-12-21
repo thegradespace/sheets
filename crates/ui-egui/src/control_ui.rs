@@ -190,8 +190,7 @@ pub fn open_question(params: &Json) -> Option<Dialog> {
 
 /// The prompt [`press`] opens: the question, a button per answer, and Cancel.
 pub fn question_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut bool) {
-    ui.label(val(d, "text"));
-    ui.add_space(8.0);
+    crate::dialogs::look::card(ui, |ui| ui.label(val(d, "text")));
     let choices: Vec<(String, Json)> = d
         .values
         .get("choices")
@@ -199,16 +198,20 @@ pub fn question_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &m
         .map(|a| a.iter().filter_map(|c| Some((c.get(0)?.as_str()?.to_string(), c.get(1)?.clone()))).collect())
         .unwrap_or_default();
     let mut answer = None;
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button(" Cancel ").clicked() {
-            *open = false;
-        }
-        for (label, extra) in choices.iter().rev() {
-            if ui.button(format!(" {label} ")).clicked() {
-                answer = Some(extra.clone());
+    crate::dialogs::look::footer(
+        ui,
+        |_| {},
+        |ui| {
+            if crate::dialogs::look::secondary(ui, true, " Cancel ").clicked() {
+                *open = false;
             }
-        }
-    });
+            for (label, extra) in choices.iter().rev() {
+                if crate::dialogs::look::secondary(ui, true, format!(" {label} ")).clicked() {
+                    answer = Some(extra.clone());
+                }
+            }
+        },
+    );
     if let Some(extra) = answer {
         *open = false;
         let mut params = d.values.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -411,12 +414,14 @@ pub fn assign_dialog(app: &mut SheetApp, ui: &mut Ui, d: &mut Dialog, open: &mut
 /// (OK clicked, Cancel clicked).
 fn ok_cancel(ui: &mut Ui, enabled: bool) -> (bool, bool) {
     let (mut ok, mut cancel) = (false, false);
-    ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let t = Tokens::get(ui.ctx());
-        ok = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new("   OK   ").color(t.on_accent)).fill(t.accent)).clicked();
-        cancel = ui.button(" Cancel ").clicked();
-    });
+    crate::dialogs::look::footer(
+        ui,
+        |_| {},
+        |ui| {
+            ok = crate::dialogs::look::primary(ui, enabled, "   OK   ").clicked();
+            cancel = crate::dialogs::look::secondary(ui, true, " Cancel ").clicked();
+        },
+    );
     (ok, cancel)
 }
 
