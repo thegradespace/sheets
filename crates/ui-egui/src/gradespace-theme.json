@@ -58,7 +58,7 @@
     "surface.raised": "#1e2236",
     "surface.sunken": "#0f1120",
     "text.disabled": "#5a5f7a",
-    "text.faint": "#9ba1ba",
+    "text.faint": "#a6abc3",
     "text.muted": "#b4b9cf",
     "text.normal": "#eef0fa",
     "text.on_accent": "#0f1120"
