@@ -1,2 +1,10 @@
 [alias]
 xtask = "run --package xtask --"
+
+# The optional craft-fonts build input (the fallback faces for scripts and symbols the bundled
+# fonts lack; see crates/ui-egui/build.rs). A local build embeds a craft-fonts checkout next to
+# this repository when there is one, so the strict test harness has the glyphs it asks for. A
+# `CRAFT_FONTS_DIR` already in the environment wins (CI and releases set their own, pinned), and a
+# missing checkout only gives the "building without craft-fonts" warning.
+[env]
+CRAFT_FONTS_DIR = { value = "../craft-fonts", relative = true }

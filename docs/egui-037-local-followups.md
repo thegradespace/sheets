@@ -144,9 +144,11 @@ has.
   faces last. A craft face never displaces a system face that already has the glyph.
 - `crates/ui-egui/build.rs` embeds the faces named by `CRAFT_FONTS_DIR` through
   `crates/ui-egui/src/craft_fonts_policy.rs`, the single policy shared by the build script and the
-  tests. Nothing reads a fixture path from Cargo configuration: the checked `.cargo/config.toml`
-  holds only the `xtask` alias, so every local and managed run sets the variable explicitly. With
-  it unset the generated table is empty and the app builds, tests and runs; a script that no
+  tests. In Gradespace Sheets the checked `.cargo/config.toml`
+  holds the `xtask` alias and a relative `[env]` default, `CRAFT_FONTS_DIR = ../craft-fonts`, so a
+  local build embeds a craft-fonts checkout that sits next to the repository; a variable set in
+  the environment (CI, releases) wins. With
+  it unset or the checkout missing the generated table is empty and the app builds, tests and runs; a script that no
   installed system face and no bundled face covers stays the platform gap it was before (Tofu in
   production, and the strict kittest harness still panics on it by design).
 - Required faces, matched by exact family and style and by their exact manifest script tags:

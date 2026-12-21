@@ -212,7 +212,7 @@ pub fn convert(name: &str, start: &RecordingStart, steps: &[RecordedStep], ran: 
             } else {
                 params
             };
-            Step::command(id, params)
+            Step::command(id, super::key_sorted(params))
         })
         .collect();
     let mut mac = Macro { name: name.to_string(), steps, ..Macro::default() };

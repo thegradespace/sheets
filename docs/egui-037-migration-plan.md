@@ -97,7 +97,8 @@ and the current lock/pins are recorded above. Baseline absence of patches is not
   `accesskit`; rfd, wasm-bindgen, js-sys, web-sys feature list.
 - All other crates: no egui dependency. `xtask/src/layers.rs` already classifies
   `gridcraft-ui-egui` as the only crate allowed `egui`/`wgpu`.
-- `.cargo/config.toml` only aliases `xtask`; no rustflags, target overrides or patches.
+- `.cargo/config.toml` aliases `xtask` and, in Gradespace Sheets, defaults `CRAFT_FONTS_DIR` to a
+  `../craft-fonts` checkout; no rustflags, target overrides or patches.
 - No `vendor/` directory, no `[patch]` entries, no nested workspace, no examples or benches with
   egui except `crates/ui-egui/examples/snapshot.rs`.
 - CI: `.github/workflows/ci.yml` runs `cargo xtask ci` (fmt, clippy `-D warnings`, workspace tests,

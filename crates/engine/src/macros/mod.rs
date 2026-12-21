@@ -151,9 +151,25 @@ fn normalize_steps(steps: &mut Json, level: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// A macro as JSON (the shape `macro.get` returns and `macro.save` takes).
+/// A macro as JSON (the shape `macro.get` returns and `macro.save` takes), its object keys sorted.
 pub fn macro_json(m: &Macro) -> Json {
-    serde_json::to_value(m).unwrap_or(Json::Null)
+    key_sorted(serde_json::to_value(m).unwrap_or(Json::Null))
+}
+
+/// `v` with the keys of every object in it sorted. `serde_json` sorts them by itself unless some
+/// crate in the build turns on its `preserve_order` feature, which then holds for every crate: a
+/// macro's canonical text, a recorded step and a saved file must not change with what else the
+/// app is built with.
+pub(crate) fn key_sorted(v: Json) -> Json {
+    match v {
+        Json::Object(map) => {
+            let mut entries: Vec<(String, Json)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Json::Object(entries.into_iter().map(|(k, v)| (k, key_sorted(v))).collect())
+        }
+        Json::Array(items) => Json::Array(items.into_iter().map(key_sorted).collect()),
+        other => other,
+    }
 }
 
 /// The index of the macro called `name` (case-insensitive).
@@ -213,7 +229,15 @@ pub fn json_bytes(wb: &Workbook) -> crate::Result<Vec<u8>> {
     for m in &wb.macros {
         check(m).map_err(crate::EngineError::Other)?;
     }
-    craft_gridcraft_format::write_with_kept(wb, "macros", &wb.macros_unread).map_err(|e| crate::EngineError::Other(e.to_string()))
+    let bytes = craft_gridcraft_format::write_with_kept(wb, "macros", &wb.macros_unread).map_err(|e| crate::EngineError::Other(e.to_string()))?;
+    if wb.macros_unread.is_empty() {
+        return Ok(bytes);
+    }
+    // With macros kept, the workbook went through a JSON value, whose keys are in `serde_json`'s
+    // map order: written sorted here, so the file is the same whatever the build (`key_sorted`).
+    let other = |e: serde_json::Error| crate::EngineError::Other(e.to_string());
+    let value: Json = serde_json::from_slice(&bytes).map_err(other)?;
+    serde_json::to_vec_pretty(&key_sorted(value)).map_err(other)
 }
 
 /// Whether `v` is a macro in a newer format than this build reads.

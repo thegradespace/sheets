@@ -35,7 +35,8 @@ pub(super) fn new_script(s: &mut Session, p: &Json) -> Result<Json> {
 pub(super) fn all_scripts(s: &mut Session, _: &Json) -> Result<Json> {
     let d = s.doc()?;
     let (wb, trusted) = (&d.wb, d.scripts_trusted);
-    let all = stash_get(wb, SCRIPTS_NAME);
+    // Listed by name, whatever order the build's `serde_json` keeps object keys in.
+    let all = crate::macros::key_sorted(stash_get(wb, SCRIPTS_NAME));
     let mut list: Vec<Json> = all
         .as_object()
         .map(|o| o.iter().map(|(k, v)| json!({"name": k, "steps": v.as_array().map_or(0, Vec::len), "trusted": trusted})).collect())
