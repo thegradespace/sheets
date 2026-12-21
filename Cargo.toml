@@ -45,6 +45,9 @@ craft-opc = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9
 # turn them into workbooks.
 craft-csv = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "0.1.0" }
 craft-math = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "0.1.0" }
+# The HTML tokenizer and character references; `crates/engine/src/io/html_tables.rs` reads a web
+# page's tables with them. No features: the tokenizer alone has no dependencies.
+craft-html = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "0.1.0", default-features = false }
 # The native JSON workbook (`.json`, `.scjson`): read, written, and kept newer macros written back.
 craft-gridcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21", version = "0.1.0" }
 # Excel 97-2003 (.xls, BIFF8) workbooks; `crates/xlsx/src/xls.rs` maps them onto the model.

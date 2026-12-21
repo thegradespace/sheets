@@ -119,6 +119,35 @@ fn convert_xlsx_csv_roundtrip() {
 }
 
 #[test]
+fn convert_html_tables_to_xlsx_sheets() {
+    let dir = tmpdir("convert-html");
+    let html = dir.join("in.html");
+    let xlsx = dir.join("out.xlsx");
+    std::fs::write(
+        &html,
+        "<!doctype html><html><body><h1>Report</h1><table><caption>Stock</caption><tr><th>Item</th><th>Qty</th></tr>\
+         <tr><td>Kiwi &amp; lime</td><td>12</td></tr></table><table><tr><td colspan=\"2\">Totals</td></tr><tr><td>7</td><td>50%</td></tr></table></body></html>",
+    )
+    .unwrap();
+    ok(&["convert", html.to_str().unwrap(), xlsx.to_str().unwrap()]);
+    let info = ok(&["info", xlsx.to_str().unwrap()]);
+    assert!(info.contains("Stock") && info.contains("Table 2"), "{info}");
+    let stock = ok(&["cat", xlsx.to_str().unwrap(), "--sheet", "Stock", "--csv"]);
+    assert_eq!(stock.lines().collect::<Vec<_>>(), ["Item,Qty", "Kiwi & lime,12"]);
+    let totals = ok(&["cat", xlsx.to_str().unwrap(), "--sheet", "Table 2", "--csv"]);
+    assert_eq!(totals.lines().collect::<Vec<_>>(), ["Totals,", "7,50%"]);
+    // A page with no table says so and writes nothing.
+    let empty = dir.join("empty.html");
+    let none = dir.join("none.xlsx");
+    std::fs::write(&empty, "<html><body><p>No tables here.</p></body></html>").unwrap();
+    let o = run(&["convert", empty.to_str().unwrap(), none.to_str().unwrap()]);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("This page has no table to open"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!none.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn commands_and_functions() {
     let out = ok(&["commands", "--search", "bold"]);
     assert!(out.contains("home.bold"));

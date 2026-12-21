@@ -920,6 +920,130 @@ fn a_web_page_table_opens_after_a_leading_comment_and_keeps_nonbreaking_spaces()
     assert_eq!(sh.value(CellRef::parse("B1").unwrap()), gridcraft_core::Value::text("a b"));
 }
 
+#[test]
+fn a_web_page_table_opens_as_a_sheet_named_table_1() {
+    let page = "<!doctype html><html><head><title>Fruit</title><script>document.write('<table><tr><td>no</td></tr></table>')</script>\
+        <style>td { color: red }</style></head><body><p>Stock</p><table><tr><th>Item</th><th>Qty</th></tr>\
+        <tr><td> Kiwi\n  fruit </td><td>12</td></tr></table><img src=\"https://example.invalid/x.png\"></body></html>";
+    let (wb, warnings) = open_bytes("stock.html", page.as_bytes()).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(wb.sheets.len(), 1, "the table a script writes is not a table of the page");
+    let sh = wb.sheet(0).unwrap();
+    assert_eq!(sh.name, "Table 1");
+    let v = |a: &str| sh.value(CellRef::parse(a).unwrap());
+    assert_eq!(v("A1"), gridcraft_core::Value::text("Item"));
+    assert_eq!(v("A2"), gridcraft_core::Value::text("Kiwi fruit"), "whitespace runs collapse to one space");
+    assert_eq!(v("B2"), gridcraft_core::Value::number(12.0));
+    assert!(wb.styles.get(sh.style_id(CellRef::parse("A1").unwrap())).font.bold, "header cells are bold");
+    assert!(!wb.styles.get(sh.style_id(CellRef::parse("A2").unwrap())).font.bold);
+    // `.htm` is the same kind of file.
+    assert_eq!(open_bytes("stock.htm", page.as_bytes()).unwrap().0.sheets.len(), 1);
+}
+
+#[test]
+fn each_table_of_a_web_page_is_a_sheet_named_by_its_caption() {
+    let page = "<html><body><table><caption>Sales: 2026/27</caption><tr><th>Month</th><th>Share</th></tr><tr><td>2026-04-01</td><td>12.5%</td></tr></table>\
+        <table><tr><td>plain</td></tr></table><table><caption>Sales 202627</caption><tr><th>2026-05-01</th></tr></table>\
+        <table><tr><td></td></tr></table></body></html>";
+    let (wb, _) = open_bytes("sales.html", page.as_bytes()).unwrap();
+    let names: Vec<&str> = wb.sheets.iter().map(|sh| sh.name.as_str()).collect();
+    assert_eq!(names, ["Sales 202627", "Table 2", "Sales 202627 (2)"], "captions lose what a sheet name can't hold, and an empty table is no sheet");
+    // The second and third sheets' cells keep their formats in the one workbook's styles.
+    let date = |sheet: usize, a: &str| {
+        let sh = wb.sheet(sheet).unwrap();
+        let at = CellRef::parse(a).unwrap();
+        (sh.value(at), wb.styles.get(sh.style_id(at)).clone())
+    };
+    let (first, first_style) = date(0, "A2");
+    let (third, third_style) = date(2, "A1");
+    assert!(matches!(first, gridcraft_core::Value::Number(_)) && matches!(third, gridcraft_core::Value::Number(_)), "ISO dates are dates");
+    assert_ne!(first_style.num_fmt.as_str(), "General");
+    assert_eq!(third_style.num_fmt.as_str(), first_style.num_fmt.as_str());
+    assert!(third_style.font.bold && !first_style.font.bold);
+    assert_eq!(wb.sheet(0).unwrap().value(CellRef::parse("B2").unwrap()), gridcraft_core::Value::number(0.125));
+    assert_eq!(wb.sheet(1).unwrap().value(CellRef::parse("A1").unwrap()), gridcraft_core::Value::text("plain"));
+}
+
+#[test]
+fn spans_in_a_web_page_table_are_merged_cells() {
+    let page = "<table><tr><th colspan=\"2\">Name</th><th rowspan=\"2\">Total</th></tr><tr><td>First</td><td>Last</td></tr>\
+        <tr><td>Ann</td><td>Lee</td><td>3</td></tr></table>";
+    let (wb, _) = open_bytes("people.html", page.as_bytes()).unwrap();
+    let sh = wb.sheet(0).unwrap();
+    let v = |a: &str| sh.value(CellRef::parse(a).unwrap());
+    assert_eq!(v("A1"), gridcraft_core::Value::text("Name"));
+    assert_eq!(v("B1"), gridcraft_core::Value::Empty, "the cell a colspan covers is empty");
+    assert_eq!(v("C1"), gridcraft_core::Value::text("Total"));
+    assert_eq!(
+        (v("A2"), v("B2"), v("C2")),
+        (gridcraft_core::Value::text("First"), gridcraft_core::Value::text("Last"), gridcraft_core::Value::Empty)
+    );
+    assert_eq!(v("C3"), gridcraft_core::Value::number(3.0));
+    let merges: Vec<String> = sh.merges.iter().map(gridcraft_core::RangeRef::a1).collect();
+    assert_eq!(merges, ["A1:B1", "C1:C2"]);
+    // The merges are written to a workbook and read back.
+    let (back, _) = open_bytes("people.xlsx", &gridcraft_xlsx::write_xlsx(&wb).unwrap()).unwrap();
+    assert_eq!(back.sheet(0).unwrap().merges, sh.merges);
+}
+
+#[test]
+fn a_web_page_table_reads_numbers_and_dates_and_keeps_the_rest_as_text() {
+    let page = "<table><tr><td>42</td><td>-3.5</td><td>1,250</td><td>12%</td><td>2026-12-21</td></tr>\
+        <tr><td>forty-two</td><td>12 apples</td><td>A-100</td><td>N/A</td><td>2026-13-45</td></tr></table>";
+    let (wb, _) = open_bytes("values.html", page.as_bytes()).unwrap();
+    let sh = wb.sheet(0).unwrap();
+    let v = |a: &str| sh.value(CellRef::parse(a).unwrap());
+    assert_eq!(
+        (v("A1"), v("B1"), v("C1")),
+        (gridcraft_core::Value::number(42.0), gridcraft_core::Value::number(-3.5), gridcraft_core::Value::number(1250.0))
+    );
+    assert_eq!(v("D1"), gridcraft_core::Value::number(0.12));
+    let date = gridcraft_core::date::serial_from_ymd(gridcraft_core::DateSystem::D1900, 2026, 12, 21).unwrap();
+    assert_eq!(v("E1"), gridcraft_core::Value::number(date));
+    for (cell, text) in [("A2", "forty-two"), ("B2", "12 apples"), ("C2", "A-100"), ("D2", "N/A"), ("E2", "2026-13-45")] {
+        assert_eq!(v(cell), gridcraft_core::Value::text(text), "{cell}");
+    }
+}
+
+#[test]
+fn a_web_page_table_decodes_character_references() {
+    let page = "<table><tr><td>Fish &amp; chips</td><td>&lt;b&gt;</td><td>caf&eacute; &pound;5 &#8211; &#x20AC;6</td><td>&quot;so&quot; &copy; &notanentity;</td></tr></table>";
+    let (wb, _) = open_bytes("menu.html", page.as_bytes()).unwrap();
+    let sh = wb.sheet(0).unwrap();
+    let v = |a: &str| sh.value(CellRef::parse(a).unwrap());
+    assert_eq!(v("A1"), gridcraft_core::Value::text("Fish & chips"));
+    assert_eq!(v("B1"), gridcraft_core::Value::text("<b>"), "decoded text is not read as markup again");
+    assert_eq!(v("C1"), gridcraft_core::Value::text("café £5 – €6"));
+    assert_eq!(v("D1"), gridcraft_core::Value::text("\"so\" © &notanentity;"));
+}
+
+#[test]
+fn a_web_page_with_no_table_says_so() {
+    for page in ["<html><body><p>Just words.</p></body></html>", "<table></table>", "<table><tr><td> </td></tr></table>", "plain text", ""] {
+        let err = open_bytes("words.html", page.as_bytes()).unwrap_err().to_string();
+        assert!(err.contains(NO_TABLE), "{page:?}: {err}");
+    }
+    // Under another name such a file is still the text its name says it is.
+    let (wb, _) = open_bytes("words.csv", b"<html><body><p>a,b</p></body></html>").unwrap();
+    assert_eq!(wb.sheets.len(), 1);
+}
+
+#[test]
+fn a_web_page_over_a_limit_is_refused_with_the_limit() {
+    // Over the size limit: refused before the page is read.
+    let mut big = b"<html><body><table><tr><td>1</td></tr></table>".to_vec();
+    big.resize(html_tables::MAX_PAGE_BYTES + 1, b' ');
+    let err = open_bytes("big.html", &big).unwrap_err().to_string();
+    assert!(err.contains("limit of 32 MB for a web page") && err.contains("big.html") && err.contains("CSV"), "{err}");
+    // The same page saved as .xls is refused the same way, not read as text.
+    assert!(open_bytes("big.xls", &big).unwrap_err().to_string().contains("limit of 32 MB"));
+    // Over the cell limit.
+    let row = format!("<tr>{}</tr>", "<td>1</td>".repeat(1000));
+    let page = format!("<table>{}</table>", row.repeat(html_tables::MAX_CELLS / 1000 + 1));
+    let err = open_bytes("cells.html", page.as_bytes()).unwrap_err().to_string();
+    assert!(err.contains("more than 1,000,000 cells") && err.contains("CSV"), "{err}");
+}
+
 /// A small SYLK file written the way spreadsheets export one: a header, number formats, column
 /// widths, cells that carry on from the last row or column, formulas in R1C1 and a shared formula.
 const SYLK: &str = "ID;PTEST;N;E\r\nP;PGeneral\r\nP;P0.00\r\nP;Pyyyy\\-mm\\-dd\r\nF;W1 1 18\r\nF;W2 3 9\r\nB;Y5;X7\r\n\

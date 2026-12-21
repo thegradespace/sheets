@@ -1,4 +1,4 @@
-//! Opening and saving files: XLSX, legacy XLS import, XLSB and ODS data import, SYLK import, CSV/TSV, JSON (debug), HTML export.
+//! Opening and saving files: XLSX, legacy XLS import, XLSB and ODS data import, SYLK import, CSV/TSV, JSON (debug), HTML table import and export.
 
 use std::fmt::Write as _;
 
@@ -7,6 +7,7 @@ use gridcraft_model::{LineIndex, Sheet, Workbook};
 
 use crate::{EngineError, Result};
 
+mod html_tables;
 mod sylk;
 
 /// The function library's answers to what the XLSX and XLS readers and the XLSX writer need to know about functions
@@ -385,17 +386,11 @@ fn part_too_large_message(name: &str, part: &str, size: u64) -> String {
 /// How much of a text file is read to tell whether it is a web page.
 const HTML_SNIFF_BYTES: usize = 64 << 10;
 
-/// A web page that holds a table, whatever its extension: a web app's "Export to Excel" is often
-/// HTML saved as `.xls` (#3166). Excel opens its table as a sheet (after warning that the format
-/// and extension don't match): the cells read like typed input (or as text with `csv_as_text`),
-/// header cells (`<th>`) are bold and centred, and the sheet takes the name the page gives it
-/// (`<x:Name>`) or the file's. `None` when the bytes aren't such a page.
-fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text: bool) -> Option<Result<(Workbook, Vec<String>)>> {
-    // Every other text file (CSV, TSV, JSON) passes through here: look at the start only, and decode
-    // the whole file once it is known to be a page within the size a text import takes.
-    if matches!(kind, Some(FileKind::Json)) || bytes.len() > gridcraft_xlsx::MAX_CSV_BYTES {
-        return None;
-    }
+/// What a web page with no table in it says when it is opened.
+pub const NO_TABLE: &str = "This page has no table to open.";
+
+/// Whether the bytes start as a web page does, comments an exporter writes first aside.
+fn starts_as_web_page(bytes: &[u8]) -> bool {
     let start = gridcraft_xlsx::decode_text(bytes.get(..HTML_SNIFF_BYTES).unwrap_or(bytes));
     // Comments an exporter writes before the page (`<!-- ... -->`) don't make it something else.
     let mut rest = start.trim_start_matches('\u{feff}').trim_start();
@@ -406,69 +401,204 @@ fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text
         }
     }
     let head: String = rest.chars().take(16).collect::<String>().to_ascii_lowercase();
-    if !["<!doctype html", "<html", "<table", "<head", "<body", "<meta"].iter().any(|t| head.starts_with(t)) {
+    ["<!doctype html", "<html", "<table", "<head", "<body", "<meta"].iter().any(|t| head.starts_with(t))
+}
+
+/// A web page, by its name (`.html`, `.htm`) or by what it holds whatever its extension: a web
+/// app's "Export to Excel" is often HTML saved as `.xls` (#3166). Each table in it opens as a
+/// sheet, as Excel opens such a file's table (after warning that the format and extension don't
+/// match). Only the markup is read: nothing the page points at is fetched (see `html_tables`).
+///
+/// - A sheet takes its table's `<caption>` as its name, the first also the name the page gives it
+///   (`<x:Name>`); otherwise `Table 1`, `Table 2`…
+/// - The cells read like typed input (or as text with `csv_as_text`), so numbers, percentages and
+///   dates become values and the rest stays text; header cells (`<th>`) are bold and centred.
+/// - A cell with a `colspan` or `rowspan` is a merged cell.
+///
+/// `None` when the bytes aren't a web page, or are one under another name with no table in it. A
+/// page named `.html` with no table, or any page over the size or cell limit, is an error that
+/// says so.
+fn read_html_table(name: &str, kind: Option<FileKind>, bytes: &[u8], csv_as_text: bool) -> Option<Result<(Workbook, Vec<String>)>> {
+    // Every other text file (CSV, TSV) passes through here: only its start is looked at, and the
+    // whole file is decoded once it is known to be a page of a size that is opened.
+    let named = matches!(kind, Some(FileKind::Html));
+    if matches!(kind, Some(FileKind::Json)) || !(named || starts_as_web_page(bytes)) {
         return None;
+    }
+    if bytes.len() > html_tables::MAX_PAGE_BYTES {
+        return Some(Err(EngineError::Other(format!(
+            "We can't open '{name}': the page is {} MB, over Gradespace Sheets' limit of {} MB for a web page. \
+             Save the table on its own as a smaller page or as CSV, then open that.",
+            bytes.len().div_ceil(1 << 20),
+            html_tables::MAX_PAGE_BYTES >> 20
+        ))));
     }
     // Decoded as a CSV is (BOM, UTF-8, else Windows-1252/1256), so a legacy page keeps its letters.
     let text = gridcraft_xlsx::decode_text(bytes);
-    let rows = crate::clip_html::table_cells(&text, gridcraft_core::MAX_ROWS as usize, gridcraft_core::MAX_COLS as usize);
-    if rows.iter().all(Vec::is_empty) {
-        return None;
+    let page = match html_tables::tables(&text) {
+        Ok(page) => page,
+        Err(html_tables::TooManyCells) => {
+            return Some(Err(EngineError::Other(format!(
+                "We can't open '{name}': its tables hold more than {} cells, over Gradespace Sheets' limit for a web page. \
+                 Save the table you need on its own as a smaller page or as CSV, then open that.",
+                group_thousands(html_tables::MAX_CELLS)
+            ))));
+        }
+    };
+    if page.tables.is_empty() {
+        // A page under another name with no table is read as the text its name says it is.
+        return named.then(|| Err(EngineError::Other(format!("{NO_TABLE} Gradespace Sheets opens the tables of a web page; '{name}' has none."))));
     }
-    // The cells go through the CSV reader, so numbers, dates and text read exactly as they do there.
-    let mut tsv = String::new();
-    for row in &rows {
-        let fields: Vec<String> = row
-            .iter()
-            .map(|cell| {
-                // The number the page recorded (`x:num`) only when values are read; as text, the
-                // cell keeps the text it shows.
-                let field = match cell.num.filter(|_| !csv_as_text) {
-                    Some(n) => gridcraft_core::number_to_text(n),
-                    // Whitespace is already collapsed; non-breaking spaces stay, as in Excel.
-                    None => cell.text.clone(),
-                };
-                if field.contains(['\t', '\n', '\r', '"']) { format!("\"{}\"", field.replace('"', "\"\"")) } else { field }
-            })
-            .collect();
-        tsv.push_str(&fields.join("\t"));
-        tsv.push('\n');
+    Some(html_workbook(name, kind, &text, &page, csv_as_text))
+}
+
+/// `n` with a comma between each three digits.
+fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
     }
-    let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', parse_values: !csv_as_text, ..Default::default() };
-    let read = gridcraft_xlsx::read_csv_with_report(tsv.as_bytes(), &opts).map_err(|e| EngineError::Other(e.to_string()));
-    Some(read.map(|(mut wb, report)| {
-        wb.csv_delimiter = None;
-        // Header cells are bold and centred on top of the style the CSV reader gave them, so a
-        // date in a header keeps its date format.
-        let headers: Vec<CellRef> = rows
-            .iter()
-            .enumerate()
-            .flat_map(|(r, row)| row.iter().enumerate().filter(|(_, cell)| cell.header && !cell.text.trim().is_empty()).map(move |(c, _)| CellRef::new(r as u32, c as u32)))
-            .collect();
-        let mut bold: std::collections::HashMap<gridcraft_model::StyleId, gridcraft_model::StyleId> = std::collections::HashMap::new();
-        for at in headers {
-            let Some(base) = wb.sheet(0).map(|sh| sh.style_id(at)) else { continue };
-            let id = *bold.entry(base).or_insert_with(|| {
-                wb.styles.derive(base, |st| {
-                    st.font.bold = true;
-                    st.align.h = gridcraft_model::HAlign::Center;
-                })
-            });
-            if let Some(sh) = wb.sheet_mut(0) {
-                sh.set_style(at, id);
+    out
+}
+
+/// The workbook of a page's tables, one sheet each (see [`read_html_table`]).
+fn html_workbook(name: &str, kind: Option<FileKind>, text: &str, page: &html_tables::Page, csv_as_text: bool) -> Result<(Workbook, Vec<String>)> {
+    let mut book: Option<Workbook> = None;
+    let mut warnings: Vec<String> = Vec::new();
+    let page_name = find_between(text, "<x:Name>", "</x:Name>").map(|n| crate::clip_html::normalized(n.trim())).filter(|n| !n.is_empty());
+    for (i, table) in page.tables.iter().enumerate() {
+        let (mut wb, report) = html_table_sheet(table, csv_as_text)?;
+        let wanted = table.caption.clone().or_else(|| page_name.clone().filter(|_| i == 0));
+        let taken: Vec<String> = book.iter().flat_map(|b| b.sheets.iter().map(|sh| sh.name.clone())).collect();
+        let sheet_name = free_sheet_name(wanted.as_deref(), i + 1, &taken);
+        // The same warning for several tables is said once.
+        for warning in report.warnings {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
             }
         }
-        let page_name = find_between(&text, "<x:Name>", "</x:Name>").map(|n| crate::clip_html::normalized(n.trim()));
-        match page_name.filter(|n| !n.is_empty()) {
-            Some(sheet) => set_first_sheet_name(&mut wb, &sheet),
-            None => rename_first_sheet(&mut wb, name),
+        if table.clipped {
+            warnings.push(format!("'{sheet_name}': the table is larger than a sheet, so the cells past the last column or row were left out."));
         }
-        let mut warnings = report.warnings;
-        if !matches!(kind, Some(FileKind::Html)) {
-            warnings.insert(0, format!("'{name}' is a web page (HTML), not a workbook in the format its name says: its table was opened as a sheet. Save as .xlsx to keep your changes."));
+        if let Some(sh) = wb.sheet_mut(0) {
+            sh.name = sheet_name;
         }
-        (wb, warnings)
-    }))
+        match book.as_mut() {
+            None => book = Some(wb),
+            Some(book) => adopt_sheet(book, wb),
+        }
+    }
+    let mut wb = book.unwrap_or_default();
+    wb.csv_delimiter = None;
+    if page.more {
+        warnings.push(format!("'{name}' has more than {0} tables: the first {0} were opened.", html_tables::MAX_TABLES));
+    }
+    if !matches!(kind, Some(FileKind::Html)) {
+        let opened = if page.tables.len() == 1 { "its table was opened as a sheet" } else { "its tables were opened as sheets" };
+        warnings.insert(
+            0,
+            format!("'{name}' is a web page (HTML), not a workbook in the format its name says: {opened}. Save as .xlsx to keep your changes."),
+        );
+    }
+    Ok((wb, warnings))
+}
+
+/// One table as a workbook of one sheet: its cells read by the CSV reader, so numbers, dates and
+/// text read exactly as they do there, then its header cells made bold and its spans merged.
+fn html_table_sheet(table: &html_tables::PageTable, csv_as_text: bool) -> Result<(Workbook, gridcraft_xlsx::ReadReport)> {
+    let mut tsv = String::new();
+    let (mut row, mut col) = (0u32, 0u32);
+    for cell in &table.cells {
+        while row < cell.at.row {
+            tsv.push('\n');
+            (row, col) = (row + 1, 0);
+        }
+        while col < cell.at.col {
+            tsv.push('\t');
+            col += 1;
+        }
+        // The number the page recorded (`x:num`) only when values are read; as text, the cell
+        // keeps the text it shows.
+        let field = match cell.num.filter(|_| !csv_as_text) {
+            Some(n) => gridcraft_core::number_to_text(n),
+            None => cell.text.clone(),
+        };
+        if field.contains(['\t', '\n', '\r', '"']) {
+            tsv.push('"');
+            tsv.push_str(&field.replace('"', "\"\""));
+            tsv.push('"');
+        } else {
+            tsv.push_str(&field);
+        }
+    }
+    tsv.push('\n');
+    let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', parse_values: !csv_as_text, ..Default::default() };
+    let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(tsv.as_bytes(), &opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    // Header cells are bold and centred on top of the style the CSV reader gave them, so a date
+    // in a header keeps its date format.
+    let mut bold: std::collections::HashMap<gridcraft_model::StyleId, gridcraft_model::StyleId> = std::collections::HashMap::new();
+    for cell in table.cells.iter().filter(|cell| cell.header && !cell.text.trim().is_empty()) {
+        let Some(base) = wb.sheet(0).map(|sh| sh.style_id(cell.at)) else { continue };
+        let id = *bold.entry(base).or_insert_with(|| {
+            wb.styles.derive(base, |st| {
+                st.font.bold = true;
+                st.align.h = gridcraft_model::HAlign::Center;
+            })
+        });
+        if let Some(sh) = wb.sheet_mut(0) {
+            sh.set_style(cell.at, id);
+        }
+    }
+    if let Some(sh) = wb.sheet_mut(0) {
+        sh.merges.extend(table.merges.iter().copied());
+    }
+    Ok((wb, report))
+}
+
+/// Moves the one sheet of `from` to the end of `book`. A style id means its own workbook's style,
+/// so each style the sheet uses is made in `book` and the sheet's cells are pointed at it.
+fn adopt_sheet(book: &mut Workbook, mut from: Workbook) {
+    let Some(sheet) = from.sheets.pop() else { return };
+    let mut sheet = std::sync::Arc::unwrap_or_clone(sheet);
+    let styled: Vec<(CellRef, gridcraft_model::StyleId)> =
+        sheet.cells.iter().map(|(at, cell)| (at, cell.style)).filter(|(_, style)| *style != gridcraft_model::StyleId::DEFAULT).collect();
+    let mut moved: std::collections::HashMap<gridcraft_model::StyleId, gridcraft_model::StyleId> = std::collections::HashMap::new();
+    for (at, style) in styled {
+        let id = *moved.entry(style).or_insert_with(|| {
+            let theirs = from.styles.get(style).clone();
+            book.styles.derive(gridcraft_model::StyleId::DEFAULT, |st| *st = theirs)
+        });
+        sheet.set_style(at, id);
+    }
+    book.sheets.push(std::sync::Arc::new(sheet));
+}
+
+/// A sheet name for the `n`th table of a page: `wanted` (its caption) without the characters a
+/// sheet name can't hold and cut to 31 characters, else `Table n`; with a number after it when a
+/// sheet in `taken` has the name already.
+fn free_sheet_name(wanted: Option<&str>, n: usize, taken: &[String]) -> String {
+    let clean = wanted.map(|w| {
+        let kept: String = w.chars().filter(|c| !matches!(c, ':' | '\\' | '/' | '?' | '*' | '[' | ']')).take(31).collect();
+        kept.trim().trim_matches('\'').trim().to_string()
+    });
+    // "History" is reserved (see `Workbook::check_sheet_name`).
+    let base = clean.filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("History")).unwrap_or_else(|| format!("Table {n}"));
+    let is_taken = |name: &str| taken.iter().any(|t| t.to_lowercase() == name.to_lowercase());
+    if !is_taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|k| {
+            let suffix = format!(" ({k})");
+            let stem: String = base.chars().take(31usize.saturating_sub(suffix.chars().count())).collect();
+            format!("{}{suffix}", stem.trim_end())
+        })
+        .find(|name| !is_taken(name))
+        .unwrap_or(base)
 }
 
 /// The text between the first `open` and the `close` after it, matched case-insensitively.
