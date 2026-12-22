@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*", "xtask"]
 default-members = ["crates/*", "apps/gridcraft", "apps/gridcraft-cli", "xtask"]
 
 [workspace.package]
-version = "0.20.100"
+version = "0.20.101"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -139,18 +139,18 @@ debug = 0
 # Gradespace's copy of storytold/egui at b9770908 with one commit on top: the chars after a
 # right-to-left ligature sit at its left edge, so the caret after an Arabic word that ends in one
 # is drawn at the word's left end (branch gradespace-b9770908). Drop it when upstream has the fix.
-ecolor = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-emath = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-epaint = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-epaint_default_fonts = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui-winit = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui-wgpu = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_glow = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_extras = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_kittest = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_system_font_provider = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-eframe = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_demo_lib = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
-egui_inspection = { git = "https://github.com/thegradespace/egui.git", rev = "d77b823930a51dfa834c93ed284f8d2789fba627" }
+ecolor = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+emath = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+epaint = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+epaint_default_fonts = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui-winit = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui-wgpu = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_glow = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_extras = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_kittest = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_system_font_provider = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+eframe = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_demo_lib = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
+egui_inspection = { git = "https://github.com/thegradespace/egui.git", rev = "adaa2f852eded710a90123618518da0a394e4a3d" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
