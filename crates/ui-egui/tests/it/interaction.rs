@@ -141,6 +141,49 @@ fn horizontal_scrollbar_pages_and_drags_across_a_wide_sheet() {
     assert_eq!(h.state().session.active().unwrap().selection.active, CellRef::new(0, 0));
 }
 
+/// Both scroll bars are thin lines at rest, wider under the pointer and in the accent while dragged.
+#[test]
+fn scroll_bars_are_slim_and_widen_under_the_pointer() {
+    let mut s = Session::new();
+    s.new_workbook();
+    let mut h = harness(s);
+    h.run_steps(4);
+    let accent = gridcraft_ui_egui::theme::Tokens::get(&h.ctx).accent;
+    let lines = |h: &egui_kittest::Harness<'static, SheetApp>, area: egui::Rect, axis: usize| -> Vec<(f32, egui::Color32)> {
+        let rects = h.output().shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if area.expand(1.0).contains_rect(r.rect) && r.rect.size()[axis] < area.size()[axis] - 3.0 => Some(r),
+            _ => None,
+        });
+        // The line, not the track behind it.
+        rects.filter(|r| r.rect.size()[axis] > 20.0 && r.rect.size()[1 - axis] < 12.0).map(|r| (r.rect.size()[1 - axis].round(), r.fill)).collect()
+    };
+    let across = h.state().grid.hscroll.expect("the bar in the tab bar");
+    let grid = h.state().grid.rect.expect("the grid");
+    let down = egui::Rect::from_min_max(egui::pos2(grid.right(), grid.top()), egui::pos2(grid.right() + 20.0, grid.bottom()));
+    for (area, axis) in [(across, 0), (down, 1)] {
+        assert_eq!(lines(&h, area, axis).iter().map(|l| l.0).collect::<Vec<_>>(), [6.0], "thin at rest, axis {axis}");
+        let mut at = area.center();
+        at[axis] = area.min[axis] + if axis == 1 { 40.0 } else { 8.0 };
+        if axis == 1 {
+            at.x = grid.right() + 5.0;
+        }
+        h.input_mut().events.push(Event::PointerMoved(at));
+        h.run_steps(30);
+        assert_eq!(lines(&h, area, axis).iter().map(|l| l.0).collect::<Vec<_>>(), [10.0], "wider under the pointer, axis {axis}");
+        h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+        let mut to = at;
+        to[axis] += 30.0;
+        h.input_mut().events.push(Event::PointerMoved(to));
+        h.run_steps(3);
+        assert_eq!(lines(&h, area, axis), [(10.0, accent)], "in the accent while dragged, axis {axis}");
+        h.input_mut().events.push(Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.input_mut().events.push(Event::PointerMoved(grid.center()));
+        h.run_steps(30);
+        assert_eq!(lines(&h, area, axis).iter().map(|l| l.0).collect::<Vec<_>>(), [6.0], "thin again, axis {axis}");
+    }
+}
+
 fn key(h: &mut egui_kittest::Harness<'static, SheetApp>, k: Key, m: Modifiers) {
     h.input_mut().events.push(Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m });
     h.input_mut().events.push(Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m });

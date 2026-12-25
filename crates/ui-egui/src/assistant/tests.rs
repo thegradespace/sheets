@@ -396,3 +396,29 @@ fn a_long_answer_scrolls_to_what_is_under_it() {
     let end = h.get_by_label("Explain the selection").rect();
     assert!(end.bottom() <= 900.0, "it came into view: {start:?} to {end:?}");
 }
+
+/// Each window keeps its own question, and an answer waits for the window that asked.
+#[test]
+fn an_answer_waits_for_the_window_that_asked() {
+    let steps = json!([step("range.setValues", json!({"range": "D1", "values": [["Total"], ["=SUM(B2:B4)"]]}))]);
+    let (mut app, service) = doing("add a total", &[plan(steps)]);
+    app.follow_active_window();
+    let first = app.ui_window().unwrap();
+    work::go(&mut app, None);
+    assert!(app.assistant.running.is_some());
+
+    app.session.new_workbook();
+    app.follow_active_window();
+    assert_ne!(app.ui_window(), Some(first));
+    for _ in 0..50 {
+        poll(&mut app, None);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(app.assistant.running.is_none() && app.assistant.message.is_none(), "this window has its own Assistant");
+    assert_eq!(shown(&app, "D2"), "");
+
+    app.enter_window(first);
+    settle(&mut app);
+    assert_eq!(shown(&app, "D2"), "600", "{:?} {:?}", app.assistant.message, app.assistant.error);
+    assert_eq!(service.sent.lock().unwrap().len(), 1);
+}

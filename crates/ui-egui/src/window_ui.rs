@@ -33,6 +33,8 @@ pub struct WindowUi {
     mode: gridcraft_engine::Mode,
     /// A key tip's control request waiting for the frame that draws this window's ribbon.
     keytip_invoke_next: Option<&'static str>,
+    /// The Assistant's question and answer, which are about this window's workbook.
+    assistant: crate::assistant::WindowPane,
 }
 
 impl WindowUi {
@@ -73,7 +75,9 @@ impl SheetApp {
             ribbon_tab,
             mode,
             keytip_invoke_next,
+            assistant,
         } = w;
+        self.assistant.swap_window(assistant);
         std::mem::swap(&mut self.editor, editor);
         std::mem::swap(&mut self.text_box_editor, text_box_editor);
         std::mem::swap(&mut self.dialog, dialog);

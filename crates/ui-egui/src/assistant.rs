@@ -77,6 +77,34 @@ pub struct Pane {
     pub sent: usize,
 }
 
+/// One window's part of [`Pane`]: its questions and answers, which are about its own workbook. Parked and swapped in with
+/// the rest of the window's state, so an answer waits for the window that asked. The key and the service are the app's.
+#[derive(Default)]
+pub struct WindowPane {
+    doing: work::Doing,
+    subject: Option<Subject>,
+    question: String,
+    waiting: Option<Task>,
+    running: Option<Receiver<Result<Got, Error>>>,
+    answer: Option<(String, String)>,
+    error: Option<Error>,
+    message: Option<String>,
+}
+
+impl Pane {
+    pub(crate) fn swap_window(&mut self, w: &mut WindowPane) {
+        let WindowPane { doing, subject, question, waiting, running, answer, error, message } = w;
+        std::mem::swap(&mut self.doing, doing);
+        std::mem::swap(&mut self.subject, subject);
+        std::mem::swap(&mut self.question, question);
+        std::mem::swap(&mut self.waiting, waiting);
+        std::mem::swap(&mut self.running, running);
+        std::mem::swap(&mut self.answer, answer);
+        std::mem::swap(&mut self.error, error);
+        std::mem::swap(&mut self.message, message);
+    }
+}
+
 impl Default for Pane {
     fn default() -> Self {
         Self {

@@ -479,6 +479,34 @@ fn paint_panes(input: PanesInput<'_>, cf: &mut CfCache) -> Vec<PaneQuad> {
     quads
 }
 
+/// The scroll bar's line at rest and under the pointer, in points thick.
+const BAR_THIN: f32 = 6.0;
+const BAR_WIDE: f32 = 10.0;
+
+/// Where a scroll bar's line lies in `thumb`, the part of the track that takes the press: `thick` points across the bar's
+/// middle, with a little room at each end. `axis` is 0 across, 1 down.
+fn bar_line(track: Rect, thumb: Rect, axis: usize, thick: f32) -> Rect {
+    let mut size = thumb.size();
+    size[axis] = (size[axis] - 6.0).max(thick);
+    size[1 - axis] = thick.min(track.size()[1 - axis]);
+    let mut middle = track.center();
+    middle[axis] = thumb.center()[axis];
+    Rect::from_center_size(middle, size)
+}
+
+/// Draws a scroll bar slim: a thin line at rest, wider on a tinted track under the pointer, and in the accent while it
+/// is dragged.
+fn paint_bar(ui: &egui::Ui, resp: &egui::Response, track: Rect, thumb: Rect, axis: usize, animate: bool, t: &Tokens) {
+    let near = resp.hovered() || resp.dragged();
+    let grown = ui.ctx().animate_bool_with_time(resp.id.with("grown"), near, if animate { 0.12 } else { 0.0 });
+    let line = bar_line(track, thumb, axis, BAR_THIN + (BAR_WIDE - BAR_THIN) * grown);
+    // Halfway to the dim text: quiet, and still 3:1 on the bar in both themes.
+    let resting = t.text_disabled.lerp_to_gamma(t.text_dim, 0.5);
+    let fill = if resp.dragged() { t.accent } else { resting.lerp_to_gamma(t.text_dim, grown) };
+    ui.painter().rect_filled(track, 0.0, t.tab_bar.lerp_to_gamma(t.hover, grown));
+    ui.painter().rect_filled(line, line.width().min(line.height()) / 2.0, fill);
+}
+
 /// The worksheet is painted virtually, so it needs its own scrollbar rather than a
 /// ScrollArea containing all million rows. Keep the scroll extent stable during a drag.
 fn vertical_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, sh: &Sheet, geo: &Geo, track_x: (f32, f32), limit: f32, t: &Tokens) {
@@ -506,8 +534,7 @@ fn vertical_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, sh: &Sheet, geo: &G
     let travel = track.height() - thumb_h;
     let thumb_top = track.top() + if extent > 0.0 { travel * (scroll / extent).clamp(0.0, 1.0) } else { 0.0 };
     let thumb = Rect::from_min_size(pos2(track.left() + 3.0, thumb_top), vec2((track.width() - 6.0).max(0.0), thumb_h));
-    ui.painter().rect_filled(track, 0.0, t.tab_bar);
-    ui.painter().rect_filled(thumb, 4.0, if resp.hovered() || resp.dragged() { t.text_dim } else { t.text_disabled });
+    paint_bar(ui, &resp, track, thumb, 1, app.ui.animations, t);
     let mut next = scroll;
     if resp.dragged() && travel > 0.0 {
         next += resp.drag_delta().y / travel * extent;
@@ -562,8 +589,7 @@ pub(crate) fn horizontal_scrollbar(app: &mut SheetApp, ui: &mut egui::Ui, track:
     let dir = if geo.rtl { -1.0 } else { 1.0 };
     let thumb_left = if geo.rtl { track.right() - thumb_w - offset } else { track.left() + offset };
     let thumb = Rect::from_min_size(pos2(thumb_left, track.top() + 3.0), vec2(thumb_w, (track.height() - 6.0).max(0.0)));
-    ui.painter().rect_filled(track, 0.0, t.tab_bar);
-    ui.painter().rect_filled(thumb, 4.0, if resp.hovered() || resp.dragged() { t.text_dim } else { t.text_disabled });
+    paint_bar(ui, &resp, track, thumb, 0, app.ui.animations, t);
     let mut next = scroll;
     if resp.dragged() && travel > 0.0 {
         next += dir * resp.drag_delta().x / travel * extent;
