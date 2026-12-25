@@ -10,6 +10,7 @@ pub(super) static TABLE: &[(&str, &[u8])] = &[
     ("gs.alignRight", include_bytes!("../../icons/alignRight.svg")),
     ("gs.alignTop", include_bytes!("../../icons/alignTop.svg")),
     ("gs.appearance", include_bytes!("../../icons/appearance.svg")),
+    ("gs.assistant", include_bytes!("../../icons/assistant.svg")),
     ("gs.back", include_bytes!("../../icons/back.svg")),
     ("gs.bold", include_bytes!("../../icons/bold.svg")),
     ("gs.book", include_bytes!("../../icons/book.svg")),

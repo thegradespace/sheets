@@ -157,7 +157,11 @@ fn main() {
                         bs.options.page = p;
                     }
                 }
-                app.grid.pane = pane;
+                // `--pane assistant:done` shows a sample; no pane picture reads the keychain.
+                match pane.as_deref().and_then(|p| p.strip_prefix("assistant")) {
+                    Some(view) => gridcraft_ui_egui::assistant::show_samples(&mut app, view.trim_start_matches(':')),
+                    None => app.grid.pane = pane,
+                }
                 app.select_object_id(chart);
                 if let Some(d) = &dialog {
                     let (name, p) =

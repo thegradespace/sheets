@@ -175,6 +175,8 @@ pub enum Icon {
     NewFile,
     OpenFolder,
     Info,
+    /// The Assistant: a robot.
+    Assistant,
     /// File › Account: a person.
     Account,
     Print,
@@ -493,6 +495,7 @@ pub fn svg_name(icon: Icon) -> Option<&'static str> {
         Icon::NewFile => "gs.newFile",
         Icon::OpenFolder => "gs.openFolder",
         Icon::Info => "gs.info",
+        Icon::Assistant => "gs.assistant",
         Icon::Account => "gs.account",
         Icon::Print => "gs.print",
         Icon::QuickAnalysis => "gs.quickAnalysis",
@@ -1071,6 +1074,13 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette) {
             g.line(&[(13.0, 6.5), (13.0, 4.5), (7.5, 4.5), (6.0, 3.0), (1.5, 3.0), (1.5, 13.0)], c, 1.1);
             g.line(&[(1.5, 13.0), (4.0, 7.0), (15.0, 7.0), (12.5, 13.0), (1.5, 13.0)], c, 1.1);
         }
+        Icon::Assistant => {
+            g.line(&[(2.0, 4.5), (14.0, 4.5), (14.0, 13.5), (2.0, 13.5), (2.0, 4.5)], c, 1.1);
+            g.line(&[(8.0, 4.5), (8.0, 1.5)], c, 1.1);
+            g.circle(5.5, 7.5, 0.8, Some(c), None);
+            g.circle(10.5, 7.5, 0.8, Some(c), None);
+            g.line(&[(5.0, 10.8), (11.0, 10.8)], c, 1.3);
+        }
         Icon::Info | Icon::Account => {
             g.circle(8.0, 8.0, 6.5, None, Some(c));
             g.line(&[(8.0, 7.0), (8.0, 11.8)], c, 1.3);
@@ -1353,6 +1363,7 @@ mod svg_tests {
         Icon::NewFile,
         Icon::OpenFolder,
         Icon::Info,
+        Icon::Assistant,
         Icon::Account,
         Icon::Print,
         Icon::QuickAnalysis,

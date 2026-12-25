@@ -48,7 +48,7 @@ fn app_with_key() -> (SheetApp, Arc<Scripted>) {
 
 fn settle(app: &mut SheetApp) {
     for _ in 0..2000 {
-        poll(app);
+        poll(app, None);
         if app.assistant.running.is_none() {
             return;
         }
@@ -156,4 +156,243 @@ fn the_pane_shows_the_answer_and_worth_checking() {
     assert!(h.query_all_by_label_contains("Explaining the formula in B7").next().is_some());
     assert!(h.query_all_by_label("Worth checking:").next().is_some());
     assert!(h.query_all_by_label_contains("B5 is empty").next().is_some());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Do
+
+/// Answers each request with the next reply, and the last one again after that.
+struct InTurn {
+    replies: Vec<String>,
+    sent: Mutex<Vec<Prompt>>,
+}
+
+impl Transport for InTurn {
+    fn send(&self, _: Provider, _: &Secret, prompt: &Prompt) -> Result<String, Error> {
+        let mut sent = self.sent.lock().unwrap();
+        sent.push(prompt.clone());
+        Ok(self.replies[(sent.len() - 1).min(self.replies.len() - 1)].clone())
+    }
+}
+
+fn doing(request: &str, replies: &[String]) -> (SheetApp, Arc<InTurn>) {
+    let (mut app, _) = app_with_key();
+    let service = Arc::new(InTurn { replies: replies.to_vec(), sent: Mutex::default() });
+    app.assistant.transport = service.clone();
+    app.ui.assistant.ask_first = false;
+    app.assistant.doing.request = request.to_owned();
+    (app, service)
+}
+
+fn plan(steps: serde_json::Value) -> String {
+    format!("<plan>{}</plan>", json!({"summary": "All done.", "check": "The rate in D1.", "steps": steps}))
+}
+
+fn step(command: &str, params: serde_json::Value) -> serde_json::Value {
+    json!({"say": "x", "command": command, "params": params})
+}
+
+fn shown(app: &SheetApp, cell: &str) -> String {
+    let d = app.session.active().unwrap();
+    display::cell_text(&d.wb, d.wb.active().unwrap(), CellRef::parse(cell).unwrap())
+}
+
+fn undo_steps(app: &SheetApp) -> usize {
+    app.session.active().unwrap().undo.len()
+}
+
+#[test]
+fn work_that_only_adds_is_done_at_once_with_live_formulas_and_a_chart_as_one_undo_step() {
+    let steps = json!([
+        step("range.setValues", json!({"range": "D1", "values": [["Total"], ["=SUM(B2:B4)"]]})),
+        step("home.bold", json!({"range": "D1"})),
+        step("insert.chart", json!({"range": "A1:B4", "type": "column", "title": "Spend", "at": "F2"})),
+    ]);
+    let (mut app, service) = doing("add a total and plot the spend", &[plan(steps)]);
+    let before = undo_steps(&app);
+    work::go(&mut app, None);
+    settle(&mut app);
+    assert_eq!(shown(&app, "D2"), "600");
+    let (_, effect) = app.assistant.doing.done.clone().unwrap_or_else(|| panic!("{:?} {:?}", app.assistant.message, app.assistant.error));
+    assert_eq!((effect.filled, effect.replaced, effect.charts), (2, 0, 1), "{effect:?}");
+    assert_eq!(undo_steps(&app), before + 1);
+    // The workbook went as data, with its formula and the command list.
+    let sent = service.sent.lock().unwrap();
+    assert!(sent[0].user.contains("A2 Rent | B2 100") && sent[0].user.contains("B7 =SUM(B2:B4)/COUNT(B2:B4) -> 200"), "{}", sent[0].user);
+    assert!(sent[0].system.contains("insert.chart {") && !sent[0].system.contains("\nfile.") && !sent[0].system.contains("\nmacro."));
+    drop(sent);
+    app.session.execute("cell.set", json!({"cell": "B2", "input": "400"})).unwrap();
+    assert_eq!(shown(&app, "D2"), "900", "the total is live");
+    app.session.execute("edit.undo", json!({})).unwrap();
+    app.session.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(shown(&app, "D2"), "");
+    assert!(app.session.active().unwrap().wb.active().unwrap().charts.is_empty(), "one undo takes all of it back");
+}
+
+#[test]
+fn work_that_replaces_something_waits_and_shows_before_and_after() {
+    let steps = json!([step("cell.set", json!({"cell": "A4", "input": "Trips"}))]);
+    let (mut app, _) = doing("rename travel", &[plan(steps.clone())]);
+    let before = undo_steps(&app);
+    work::go(&mut app, None);
+    settle(&mut app);
+    let (_, effect, _) = app.assistant.doing.proposed.clone().expect("it waits");
+    assert_eq!(effect.examples, [("A4".to_owned(), "Travel".to_owned(), "Trips".to_owned())]);
+    assert_eq!((shown(&app, "A4").as_str(), undo_steps(&app)), ("Travel", before), "nothing is changed yet");
+    work::accept(&mut app);
+    assert_eq!(shown(&app, "A4"), "Trips");
+
+    // When the workbook changes while it waits, nothing is done.
+    let (mut app, _) = doing("rename travel", &[plan(steps)]);
+    work::go(&mut app, None);
+    settle(&mut app);
+    app.session.execute("cell.set", json!({"cell": "A4", "input": "Bus"})).unwrap();
+    work::accept(&mut app);
+    assert_eq!(shown(&app, "A4"), "Bus");
+    assert!(app.assistant.message.as_deref().is_some_and(|m| m.contains("has changed")));
+
+    // Taking rows away waits too.
+    let (mut app, _) = doing("remove food", &[plan(json!([step("home.deleteRows", json!({"rows": "3:3"}))]))]);
+    work::go(&mut app, None);
+    settle(&mut app);
+    assert!(app.assistant.doing.proposed.is_some());
+    assert_eq!(shown(&app, "A3"), "Food");
+}
+
+#[test]
+fn a_plan_that_fails_goes_back_once_and_leaves_nothing_behind() {
+    let wrong = plan(json!([step("cell.set", json!({"cell": "D1", "input": "=SUM(Nowhere!A1:A3)"}))]));
+    let right = plan(json!([step("cell.set", json!({"cell": "D1", "input": "=SUM(B2:B4)"}))]));
+    let (mut app, service) = doing("total it", &[wrong.clone(), right]);
+    work::go(&mut app, None);
+    settle(&mut app);
+    assert_eq!(shown(&app, "D1"), "600", "{:?}", app.assistant.message);
+    let sent = service.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].user.contains("The app tried it and put the workbook back"), "{}", sent[1].user);
+    drop(sent);
+
+    let (mut app, service) = doing("total it", &[wrong]);
+    let before = undo_steps(&app);
+    work::go(&mut app, None);
+    settle(&mut app);
+    assert_eq!(service.sent.lock().unwrap().len(), 2, "corrected once, not for ever");
+    assert_eq!((shown(&app, "D1").as_str(), undo_steps(&app)), ("", before));
+    assert!(app.assistant.message.as_deref().is_some_and(|m| m.contains("nothing was changed")), "{:?}", app.assistant.message);
+}
+
+#[test]
+fn it_asks_when_it_cannot_tell_and_goes_on_with_the_answers() {
+    let ask = r#"<questions>[{"question":"Which costs?","options":["All of them","Only rent"]}]</questions>"#.to_owned();
+    let done = plan(json!([step("cell.set", json!({"cell": "D1", "input": "=B2*12"}))]));
+    let (mut app, service) = doing("work out the year", &[ask, done]);
+    work::go(&mut app, None);
+    settle(&mut app);
+    assert_eq!(app.assistant.doing.questions.len(), 1);
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut SheetApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+    h.state_mut().grid.pane = Some(PANE.into());
+    h.run_steps(6);
+    h.get_by_label("Only rent").click();
+    h.run_steps(3);
+    h.get_by_label("Go on").click();
+    for _ in 0..400 {
+        h.run_steps(1);
+        if h.state().assistant.doing.done.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.run_steps(3);
+    assert!(h.query_all_by_label("All done.").next().is_some(), "{:?}", h.state().assistant.message);
+    assert_eq!(shown(h.state(), "D1"), "1200");
+    assert!(service.sent.lock().unwrap()[1].user.contains("Q: Which costs?\nA: Only rent"));
+    let undo = h.query_all_by_label("Undo").last().expect("Undo in the pane");
+    undo.click();
+    h.run_steps(3);
+    assert_eq!(shown(h.state(), "D1"), "");
+}
+
+#[test]
+fn with_asking_on_nothing_goes_before_send_and_hidden_sheets_never_do() {
+    let (mut app, service) = doing("total it", &[plan(json!([]))]);
+    app.ui.assistant.ask_first = true;
+    app.session.execute("home.insertSheet", json!({"name": "Pay"})).unwrap();
+    app.session.execute("cell.set", json!({"cell": "A1", "input": "Hidden pay"})).unwrap();
+    app.session.execute("sheet.hide", json!({"sheet": "Pay"})).unwrap();
+    work::go(&mut app, None);
+    let task = app.assistant.waiting.clone().expect("it waits for Send");
+    assert!(service.sent.lock().unwrap().is_empty());
+    assert!(sending(&task, Provider::Claude).contains("the cells in this workbook"));
+    let Task::Work(work) = task else { panic!() };
+    assert!(!work.workbook.contains("Hidden pay") && !work.workbook.contains("Pay"), "{}", work.workbook);
+}
+
+/// Undo on the Done card takes back the Assistant's work, never an edit the person made after it.
+#[test]
+fn undo_goes_once_the_person_has_edited() {
+    let (mut app, _) = doing("work out the year", &[plan(json!([step("cell.set", json!({"cell": "D1", "input": "=B2*12"}))]))]);
+    work::go(&mut app, None);
+    settle(&mut app);
+    app.grid.pane = Some(PANE.into());
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut SheetApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+    h.run_steps(4);
+    let with = h.query_all_by_label("Undo").count();
+    h.state_mut().session.execute("selection.set", json!({"range": "C1"})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Undo").count(), with, "selecting a cell is not an edit");
+    h.state_mut().session.execute("cell.set", json!({"cell": "D9", "input": "mine"})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Undo").count(), with - 1, "the pane's Undo has gone");
+    assert!(h.query_all_by_label("All done.").next().is_some());
+}
+
+/// A long answer runs past the bottom of the pane; the wheel over it reaches what comes after it.
+#[test]
+fn a_long_answer_scrolls_to_what_is_under_it() {
+    let (mut app, _) = app_with_key();
+    let long = (0..40).map(|n| format!("Paragraph {n} of a long answer that goes on for a good few words more than one line of the pane holds."));
+    app.assistant.answer = Some(("A1".into(), long.collect::<Vec<_>>().join("\n\n")));
+    app.grid.pane = Some(PANE.into());
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut SheetApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+    h.run_steps(4);
+    let start = h.get_by_label("Explain the selection").rect();
+    assert!(start.top() > 900.0, "the answer is longer than the pane: {start:?}");
+    h.event(egui::Event::PointerMoved(egui::pos2(1300.0, 600.0)));
+    h.run_steps(2);
+    for _ in 0..60 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        });
+        h.run_steps(2);
+    }
+    let end = h.get_by_label("Explain the selection").rect();
+    assert!(end.bottom() <= 900.0, "it came into view: {start:?} to {end:?}");
 }

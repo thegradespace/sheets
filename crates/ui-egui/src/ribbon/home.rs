@@ -571,6 +571,10 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
             ],
         );
     });
+    sep(ui);
+    if big_button(ui, Icon::Assistant, "Assistant", "Say what you want done to this workbook, in your own words", false).clicked() {
+        crate::assistant::work::open_to_do(app);
+    }
 }
 
 fn font_combo(app: &mut SheetApp, ui: &mut Ui, st: &Style) {

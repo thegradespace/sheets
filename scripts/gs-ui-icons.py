@@ -240,7 +240,7 @@ MAP = {
     "fnLookup": P("magnifying-glass"), "fnMath": P("math-operations"), "fnMore": P("dots-three-circle"),
     "header": D("a page with its top band"), "footer": D("a page with its bottom band"), "pageNumber": P("number-square-one"),
     "pageCount": P("hash"), "calendar": P("calendar-blank"), "clock": P("clock"), "fileName": P("file-text"),
-    "back": P("arrow-circle-left"), "newFile": P("file-plus"), "openFolder": P("folder-open"), "info": P("info"), "print": P("printer"),
+    "back": P("arrow-circle-left"), "newFile": P("file-plus"), "openFolder": P("folder-open"), "info": P("info"), "assistant": P("robot"), "print": P("printer"),
     "account": P("user-circle"), "quickAnalysis": P("presentation-chart"), "macro": P("file-code"),
     "relative": P("arrow-elbow-down-right"), "collapse": P("arrows-in-simple"), "expand": P("arrows-out-simple"), "play": P("play"),
     "step": P("arrow-line-down"), "continue": P("skip-forward"), "runTo": P("arrow-line-right"),

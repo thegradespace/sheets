@@ -1,10 +1,11 @@
-//! Explain this: the Assistant pane on the right. The person selects a cell with a formula, or a
-//! chart, and the pane explains it in plain words, through Claude or OpenAI with their own key.
+//! The Assistant pane on the right. **Do** ([`work`]): the person says what they want done to the
+//! workbook and it is done. **Explain this**: the person selects a cell with a formula, or a
+//! chart, and the pane explains it in plain words. Both use Claude or OpenAI with their own key.
 //!
 //! The same rules as Gradespace Write's assistant: keys live in the keychain and nowhere else;
-//! nothing is sent until the person presses Send (unless they turned that question off); only the
-//! thing being explained goes (the formula with the values it reads, or the chart's series), never
-//! the rest of the workbook; and the answer is text to read. Nothing in the workbook changes.
+//! nothing is sent until the person presses Send (unless they turned that question off). For
+//! Explain only the thing being explained goes (the formula with the values it reads, or the
+//! chart's series), never the rest of the workbook, and the answer is text to read.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -19,6 +20,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::SheetApp;
 use crate::theme::{self, Tokens};
+
+pub mod work;
 
 /// The pane's name in `app.grid.pane`.
 pub const PANE: &str = "assistant";
@@ -39,15 +42,25 @@ impl Default for AssistantPrefs {
     }
 }
 
+/// A finished request's answer.
+#[derive(Debug)]
+pub enum Got {
+    /// What it was about, and the text.
+    Text(String, String),
+    Work(gridcraft_assistant::work::Reply),
+}
+
 /// The pane's state. Not saved.
 pub struct Pane {
+    /// Do: the request in hand and what came of it.
+    pub doing: work::Doing,
     /// What the pane is about: read from the selection when the pane opens or Explain is pressed.
     pub subject: Option<Subject>,
     /// A follow-up question being typed.
     pub question: String,
     /// A request waiting for Send.
     pub waiting: Option<Task>,
-    pub running: Option<Receiver<Result<(String, String), Error>>>,
+    pub running: Option<Receiver<Result<Got, Error>>>,
     /// The last answer: what it was about, and the text.
     pub answer: Option<(String, String)>,
     pub error: Option<Error>,
@@ -67,6 +80,7 @@ pub struct Pane {
 impl Default for Pane {
     fn default() -> Self {
         Self {
+            doing: work::Doing::default(),
             subject: None,
             question: String::new(),
             waiting: None,
@@ -106,10 +120,8 @@ fn live_keys() -> Arc<dyn KeyStore> {
 }
 
 /// A transport that never connects.
-#[cfg(any(target_arch = "wasm32", test))]
 struct Offline;
 
-#[cfg(any(target_arch = "wasm32", test))]
 impl Transport for Offline {
     fn send(&self, _: Provider, _: &Secret, _: &gridcraft_assistant::Prompt) -> Result<String, Error> {
         Err(Error::Network("offline".to_owned()))
@@ -368,10 +380,13 @@ pub fn send(app: &mut SheetApp, task: Task, ctx: Option<&egui::Context>) {
     let about = match &task {
         Task::Explain { subject, question } if question.is_empty() => subject.name(),
         Task::Explain { question, .. } => question.clone(),
-        Task::Ping => String::new(),
+        Task::Ping | Task::Work(_) => String::new(),
     };
     let _ = std::thread::Builder::new().name("sheets-assistant".into()).spawn(move || {
-        let result = gridcraft_assistant::run(transport.as_ref(), provider, key.as_ref(), &task).map(|text| (about, text));
+        let result = match &task {
+            Task::Work(work) => gridcraft_assistant::work::run(transport.as_ref(), provider, key.as_ref(), work).map(Got::Work),
+            task => gridcraft_assistant::run(transport.as_ref(), provider, key.as_ref(), task).map(|text| Got::Text(about, text)),
+        };
         let _ = tx.send(result);
         if let Some(ctx) = ctx {
             ctx.request_repaint();
@@ -380,7 +395,7 @@ pub fn send(app: &mut SheetApp, task: Task, ctx: Option<&egui::Context>) {
 }
 
 /// Takes a finished answer, if one has come back.
-pub fn poll(app: &mut SheetApp) {
+pub fn poll(app: &mut SheetApp, ctx: Option<&egui::Context>) {
     let Some(rx) = &app.assistant.running else { return };
     let result = match rx.try_recv() {
         Ok(result) => result,
@@ -389,8 +404,9 @@ pub fn poll(app: &mut SheetApp) {
     };
     app.assistant.running = None;
     match result {
-        Ok(answer) => {
-            app.assistant.answer = Some(answer);
+        Ok(Got::Work(reply)) => work::arrived(app, reply, ctx),
+        Ok(Got::Text(about, text)) => {
+            app.assistant.answer = Some((about, text));
             app.assistant.question.clear();
         }
         Err(error) => app.assistant.error = Some(error),
@@ -401,6 +417,7 @@ pub fn poll(app: &mut SheetApp) {
 pub fn sending(task: &Task, provider: Provider) -> String {
     let words = gridcraft_assistant::words_sent(task);
     match task {
+        Task::Work(work) => work::sending(work, provider, words),
         Task::Explain { subject: Subject::Formula { cell, .. }, .. } => format!(
             "This sends the formula in {cell}, its headings and the values it reads to {}: about {words} words. Nothing else in the workbook goes.",
             provider.label()
@@ -424,7 +441,7 @@ fn ending(app: &mut SheetApp, provider: Provider) -> Option<String> {
 
 /// The pane body.
 pub fn show(app: &mut SheetApp, ui: &mut Ui) {
-    poll(app);
+    poll(app, Some(&ui.ctx().clone()));
     if app.assistant.running.is_some() {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
@@ -436,15 +453,19 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     ui.label(RichText::new(status).font(theme::ui_font(12.5)).color(t.text_dim));
     ui.add_space(6.0);
     let busy = app.assistant.running.is_some();
+    work::ask_box(app, ui, &t);
+    feedback(app, ui, &t, provider);
+    work::outcome(app, ui, &t);
+    ui.add_space(12.0);
+    ui.separator();
     let about = app.assistant.subject.as_ref().map(Subject::name);
     match &about {
         Some(name) => {
             ui.label(RichText::new(format!("{} {name}", lang.tr("Explaining"))).font(theme::ui_bold(14.0)).color(t.text));
         }
         None => {
-            ui.label(
-                RichText::new(lang.tr("Select a cell with a formula, or a chart, then choose Explain.")).font(theme::ui_font(13.5)).color(t.text),
-            );
+            ui.label(RichText::new(lang.tr("Explain a formula or a chart")).font(theme::ui_bold(14.0)).color(t.text));
+            ui.label(RichText::new(lang.tr("Select a cell with a formula, or a chart, first.")).font(theme::ui_font(12.5)).color(t.text_dim));
         }
     }
     ui.add_space(4.0);
@@ -452,17 +473,44 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
         explain(app, Some(ui.ctx()));
     }
 
+    // A follow-up needs something explained to be about.
+    if app.assistant.answer.is_some() && app.assistant.subject.is_some() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(lang.tr("Ask about it")).font(theme::ui_font(12.5)).color(t.text_dim));
+        let field = ui.add(
+            egui::TextEdit::multiline(&mut app.assistant.question)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY)
+                .hint_text(lang.tr("Why does it use this range?")),
+        );
+        let enter = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+        let typed = !app.assistant.question.trim().is_empty();
+        if ui.add_enabled(!busy && typed, egui::Button::new(lang.tr("Ask"))).clicked() || (enter && typed && !busy) {
+            ask(app, Some(ui.ctx()));
+        }
+    }
+    ui.add_space(12.0);
+    ui.separator();
+    key_section(app, ui, &t);
+}
+
+/// The question before sending, the wait, a problem, and the last answer in words. Right under the
+/// box, so it is in view whichever half asked.
+fn feedback(app: &mut SheetApp, ui: &mut Ui, t: &Tokens, provider: Provider) {
+    let lang = crate::i18n::current(ui.ctx());
+    let busy = app.assistant.running.is_some();
     if let Some(task) = app.assistant.waiting.clone() {
         ui.add_space(8.0);
-        card(ui, &t, |ui| {
+        card(ui, t, |ui| {
             ui.label(RichText::new(lang.tr("Ready to send")).font(theme::ui_bold(14.0)).color(t.text));
             ui.label(RichText::new(sending(&task, provider)).font(theme::ui_font(13.0)).color(t.text));
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(RichText::new(lang.tr("Send")).color(egui::Color32::WHITE)).fill(t.accent)).clicked() {
+                if ui.add(egui::Button::new(RichText::new(lang.tr("Send")).color(t.on_accent)).fill(t.accent)).clicked() {
                     send(app, task.clone(), Some(ui.ctx()));
                 }
                 if ui.button(lang.tr("Cancel")).clicked() {
                     app.assistant.waiting = None;
+                    app.assistant.doing.work = None;
                 }
             });
             ui.label(RichText::new(lang.tr("You can stop asking first under Key below.")).font(theme::ui_font(12.0)).color(t.text_dim));
@@ -473,6 +521,11 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(RichText::new(format!("{} {}…", lang.tr("Asking"), provider.label())).color(t.text_dim));
+            // The answer, if it still comes, is thrown away.
+            if ui.button(lang.tr("Stop")).clicked() {
+                app.assistant.running = None;
+                app.assistant.doing.work = None;
+            }
         });
     }
     if let Some(error) = app.assistant.error.clone() {
@@ -485,7 +538,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
     }
     if let Some((about, text)) = app.assistant.answer.clone() {
         ui.add_space(8.0);
-        card(ui, &t, |ui| {
+        card(ui, t, |ui| {
             if !about.is_empty() {
                 let mut chars = about.chars();
                 let about: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
@@ -508,23 +561,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                 ui.ctx().copy_text(text.clone());
             }
         });
-        ui.add_space(6.0);
-        ui.label(RichText::new(lang.tr("Ask about it")).font(theme::ui_font(12.5)).color(t.text_dim));
-        let field = ui.add(
-            egui::TextEdit::multiline(&mut app.assistant.question)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY)
-                .hint_text(lang.tr("Why does it use this range?")),
-        );
-        let enter = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
-        let typed = !app.assistant.question.trim().is_empty();
-        if ui.add_enabled(!busy && typed, egui::Button::new(lang.tr("Ask"))).clicked() || (enter && typed && !busy) {
-            ask(app, Some(ui.ctx()));
-        }
     }
-    ui.add_space(12.0);
-    ui.separator();
-    key_section(app, ui, &t);
 }
 
 fn card(ui: &mut Ui, t: &Tokens, body: impl FnOnce(&mut Ui)) {
@@ -589,6 +626,30 @@ fn key_section(app: &mut SheetApp, ui: &mut Ui, t: &Tokens) {
             .font(theme::ui_font(12.0))
             .color(t.text_dim),
     );
+}
+
+/// Puts a sample in the pane for pictures of it: `asked`, `change` or `done` (`start` leaves it
+/// empty). The key is made up and in memory, and nothing is sent.
+pub fn show_samples(app: &mut SheetApp, view: &str) {
+    let keys = MemoryKeys::default();
+    let _ = keys.store(Provider::Claude, &Secret::new("sample-key-not-real-4f2a"));
+    app.assistant.keys = Arc::new(keys);
+    app.assistant.transport = Arc::new(Offline);
+    app.grid.pane = Some(PANE.into());
+    let reply = match view {
+        "asked" => {
+            r#"<questions>[{"question":"Which months should the total cover?","options":["All of them","This year only"]},{"question":"Where should the chart go?","options":["Beside the data","On a new sheet"]}]</questions>"#
+        }
+        "change" => {
+            r#"<plan>{"summary":"Corrects two numbers that were typed as text, so the totals count them.","check":"B3 reads 1200 after the change.","steps":[{"say":"Correct B3","command":"cell.set","params":{"cell":"B3","input":"1200"}},{"say":"Correct B4","command":"cell.set","params":{"cell":"B4","input":"950"}}]}</plan>"#
+        }
+        "done" => {
+            r##"<plan>{"summary":"Added a total for each row and a column chart of them.","check":"The totals add columns B and C only.","steps":[{"say":"Totals","command":"range.setValues","params":{"range":"F1","values":[["Total"],["=SUM(B2:C2)"],["=SUM(B3:C3)"],["=SUM(B4:C4)"]]}},{"say":"Bold","command":"home.bold","params":{"range":"F1"}},{"say":"Chart","command":"insert.chart","params":{"range":"A1:B4","type":"column","title":"Spend by month","at":"B8"}},{"say":"Colour","command":"chart.changeColors","params":{"colors":["#241AD0"]}}]}</plan>"##
+        }
+        _ => return,
+    };
+    app.assistant.doing.request = "Add up each row and plot it".to_owned();
+    work::sample(app, reply);
 }
 
 #[cfg(test)]

@@ -43,6 +43,8 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
             });
         });
         ui.separator();
+        // egui's fade at the edges shows as a dark band on the light theme.
+        ui.spacing_mut().scroll.fade.strength = 0.0;
         egui::ScrollArea::vertical().show(ui, |ui| match pane.as_str() {
             "comments" => comments(app, ui),
             "watch" => watch(app, ui),

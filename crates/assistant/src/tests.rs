@@ -128,3 +128,23 @@ fn openai_statuses_map_to_the_typed_errors() {
     let cut = serde_json::json!({"choices": [{"message": {"content": "Fi"}, "finish_reason": "length"}]});
     assert_eq!(openai_text(&cut), Err(Error::CutOff));
 }
+
+/// What it says in the pane and writes into cells follows the plain-writing rules.
+#[test]
+fn every_prompt_that_writes_carries_the_writing_rules() {
+    let work = crate::work::Work {
+        request: "add a total".into(),
+        workbook: "Sheet1".into(),
+        commands: String::new(),
+        today: "2026-12-25".into(),
+        answers: Vec::new(),
+        failed: None,
+    };
+    for task in [
+        Task::Work(Box::new(work)),
+        Task::Explain { subject: chart(), question: String::new() },
+        Task::Explain { subject: formula(), question: "why?".into() },
+    ] {
+        assert!(prompt::build(&task).system.contains(prompt::PLAIN_WRITING), "{task:?}");
+    }
+}

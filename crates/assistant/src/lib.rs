@@ -1,10 +1,11 @@
-//! The Gradespace Sheets assistant: **Explain this**.
+//! The Gradespace Sheets assistant: **Do** ([`work`]) and **Explain this**.
 //!
 //! The person selects a cell with a formula, or a chart, and asks what it does. The app describes
 //! it as a [`Subject`]: the formula with the values its references hold, or the chart's type,
 //! titles and series. [`explain`] sends that, never the rest of the workbook, to the service the
 //! person chose, with their own key, and returns a short explanation in plain words. Nothing in
-//! the workbook is changed: the reply is text to read.
+//! the workbook is changed: the reply is text to read. **Do** is different: it reads the open
+//! sheets and returns a list of the app's own commands for the app to try and then run.
 //!
 //! The crate has no interface code. Tests pass a fake [`Transport`]; the app passes [`Live`].
 
@@ -13,6 +14,7 @@ pub mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 pub mod prompt;
+pub mod work;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use live::Live;
@@ -196,6 +198,9 @@ pub trait Transport: Send + Sync {
     fn send(&self, provider: Provider, key: &Secret, prompt: &Prompt) -> Result<String, Error>;
 }
 
+/// A saved key, if there is one.
+pub type KeyStoreKey<'a> = Option<&'a Secret>;
+
 /// Where keys are kept. The app uses the operating system's keychain ([`keys::Keychain`]); tests
 /// use one in memory.
 pub trait KeyStore: Send + Sync {
@@ -209,6 +214,8 @@ pub trait KeyStore: Send + Sync {
 pub enum Task {
     /// Explain the subject. `question` is a follow-up the person typed, or empty.
     Explain { subject: Subject, question: String },
+    /// Work on the workbook. Sent with [`work::run`], which reads its reply.
+    Work(Box<work::Work>),
     /// A tiny request that proves the key works.
     Ping,
 }
@@ -219,7 +226,7 @@ pub fn run(transport: &dyn Transport, provider: Provider, key: Option<&Secret>, 
     let reply = transport.send(provider, key, &prompt::build(task))?;
     match task {
         Task::Ping => Ok(String::new()),
-        Task::Explain { .. } => plain(&reply),
+        Task::Explain { .. } | Task::Work(_) => plain(&reply),
     }
 }
 
