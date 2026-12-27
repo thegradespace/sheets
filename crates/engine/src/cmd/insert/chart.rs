@@ -292,7 +292,7 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
         data_labels: false,
         data_table: None,
         gridlines: !matches!(kind, ChartKind::Pie | ChartKind::Doughnut | ChartKind::Treemap | ChartKind::Sunburst | ChartKind::Funnel),
-        style: 1,
+        style: 2,
         hole_size: 75,
         first_slice_angle: 0,
         x_title: None,
@@ -556,4 +556,21 @@ pub(super) fn chart_delete(s: &mut Session, p: &Json) -> Result<Json> {
         cx.sheet_mut(si)?.charts.remove(ci);
         Ok(Json::Null)
     })
+}
+
+#[cfg(test)]
+mod new_chart_tests {
+    use serde_json::json;
+
+    /// Excel's chart style 1 is the greyscale one; 2 is what Excel gives a new chart.
+    #[test]
+    fn a_new_chart_is_in_the_theme_colours() {
+        let mut s = crate::Session::new();
+        s.new_workbook();
+        s.execute("range.setValues", json!({"range": "A1:B3", "values": [["Day", "Sold"], ["Mon", 3], ["Tue", 5]]})).unwrap();
+        s.execute("insert.chart", json!({"range": "A1:B3", "type": "column"})).unwrap();
+        let wb = &s.doc().unwrap().wb;
+        let data = gridcraft_chart::resolve(wb, 0, &wb.sheets[0].charts[0]);
+        assert_eq!(data.series[0].color, gridcraft_chart::series_color(&wb.theme, 0));
+    }
 }
