@@ -2590,6 +2590,63 @@ fn slicer_filters_table() {
     assert!(s.execute("slicer.toggle", json!({"value": "Nowhere"})).is_err());
 }
 
+/// A slicer and its filter are saved together: opened again, the slicer shows what it hides and
+/// can bring it back, for good.
+#[test]
+fn slicers_survive_saving_and_still_work() {
+    let mut s = s();
+    let dir = std::env::temp_dir().join(format!("gs-slicer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("slicers.xlsx");
+    s.execute("range.setValues", json!({"range": "A1", "values": [["Region", "Qty"], ["East", 2], ["West", 5], ["East", 3]]})).unwrap();
+    s.execute("insert.table", json!({"range": "A1:B4", "name": "Sales"})).unwrap();
+    let id = s.execute("insert.slicer", json!({"table": "Sales", "column": "Region"})).unwrap()["slicer"].as_u64().unwrap();
+    s.execute("slicer.toggle", json!({"slicer": id, "value": "West"})).unwrap();
+    let shown = |s: &Session| -> Vec<u32> {
+        let sh = s.doc().unwrap().wb.active().unwrap();
+        (1..=3).filter(|r| !sh.is_row_hidden(*r)).collect()
+    };
+    let reopen = |s: &mut Session| {
+        s.execute("file.saveAs", json!({"path": file, "overwrite": true})).unwrap();
+        let mut again = Session::new();
+        again.execute("file.open", json!({"path": file})).unwrap();
+        again
+    };
+    let mut again = reopen(&mut s);
+    assert_eq!(shown(&again), [2]);
+    let tiles = |s: &Session| {
+        let wb = &s.doc().unwrap().wb;
+        crate::cmd::slicer::slicer_items(wb, 0, wb.active().unwrap().slicers.first().unwrap())
+    };
+    assert_eq!(tiles(&again), [("East".to_string(), false), ("West".to_string(), true)]);
+    again.execute("slicer.selectAll", json!({})).unwrap();
+    assert_eq!(shown(&again), [1, 2, 3]);
+    let last = reopen(&mut again);
+    assert_eq!(shown(&last), [1, 2, 3]);
+    assert!(tiles(&last).iter().all(|(_, on)| *on));
+    assert!(last.doc().unwrap().wb.active().unwrap().tables[0].filter.is_empty(), "the old filter is not saved again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A slicer leaves the Total row and another table's filter alone.
+#[test]
+fn slicers_keep_to_their_own_table() {
+    let mut s = s();
+    for (at, name) in [("A1", "First"), ("D1", "Second")] {
+        s.execute("range.setValues", json!({"range": at, "values": [["Region", "Qty"], ["East", 2], ["West", 5]]})).unwrap();
+        let range = if at == "A1" { "A1:B3" } else { "D1:E3" };
+        s.execute("insert.table", json!({"range": range, "name": name})).unwrap();
+        s.execute("insert.slicer", json!({"table": name, "column": "Region"})).unwrap();
+    }
+    let ids: Vec<u32> = s.doc().unwrap().wb.active().unwrap().slicers.iter().map(|x| x.id).collect();
+    s.execute("slicer.toggle", json!({"slicer": ids[0], "value": "East"})).unwrap();
+    s.execute("slicer.toggle", json!({"slicer": ids[1], "value": "East"})).unwrap();
+    let sh = s.doc().unwrap().wb.active().unwrap();
+    assert_eq!(sh.autofilter.as_ref().unwrap().criteria.len(), 1);
+    assert_eq!(sh.autofilter.as_ref().unwrap().criteria[0].0, 0);
+    assert!(sh.is_row_hidden(2));
+}
+
 #[test]
 fn accounting_format_takes_the_symbol_it_is_given() {
     // The command documents `symbol`; it used to be dropped, so only `$` was ever reachable

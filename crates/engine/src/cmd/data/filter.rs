@@ -702,14 +702,17 @@ pub(crate) fn grow_autofilter(sh: &mut Sheet, at: CellRef) {
 /// Hides rows of the autofilter range that fail any criterion.
 pub(crate) fn apply_filter(wb: &mut Workbook, sheet: usize) {
     let Some(af) = wb.sheet(sheet).and_then(|sh| sh.autofilter.clone()) else { return };
-    apply_criteria_range(wb, sheet, af.range, &af.criteria);
+    apply_filters_over(wb, sheet, af.range);
 }
 
-/// Evaluates `criteria` over `af_range` on `sheet` and updates row visibility.
-fn apply_criteria_range(wb: &mut Workbook, sheet: usize, af_range: RangeRef, criteria: &[(u32, FilterCriterion)]) {
+/// Shows the rows of `range` (below its header) that pass every filter on `sheet`, and hides the
+/// others: a table beside a filtered list, or two tables side by side, share their rows.
+pub(crate) fn apply_filters_over(wb: &mut Workbook, sheet: usize, range: RangeRef) {
     let hide: Vec<(u32, bool)> = if let Some(sh) = wb.sheet(sheet) {
-        let prepared = PreparedFilter::new(sh, af_range, criteria);
-        (prepared.range.start.row.saturating_add(1)..=prepared.range.end.row).map(|row| (row, !prepared.row_passes(wb, sh, row, false))).collect()
+        let filters = collect_sheet_filters(sh);
+        let prepared: Vec<_> = filters.iter().map(|(r, c)| PreparedFilter::new(sh, *r, c)).collect();
+        let end = range.end.row.min(gridcraft_core::MAX_ROWS - 1);
+        (range.start.row.saturating_add(1)..=end).map(|row| (row, !prepared.iter().all(|f| f.row_passes(wb, sh, row, false)))).collect()
     } else {
         return;
     };

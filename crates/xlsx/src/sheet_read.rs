@@ -266,6 +266,7 @@ pub fn read_sheet(cx: &mut Ctx<'_>, part: &str, name: &str) -> Result<(Sheet, cr
     let root = from_craft_el(&sheet_part.root);
     let read_controls = read_form_controls(cx, &root, &rels, &mut sheet);
     read_sheet_notes_and_tables(cx, &sheet_part, &rels, &mut sheet)?;
+    crate::slicers::read_sheet(cx, &rels, &mut sheet)?;
     Ok((sheet, read_controls))
 }
 
@@ -401,6 +402,9 @@ fn read_sheet_notes_and_tables(cx: &mut Ctx<'_>, sp: &CraftSheetPart, rels: &[Re
     let tables = cx.pkg.craft_mut().tables(sp).map_err(craft_error)?;
     for (_, t) in tables {
         let mut model = parts::from_craft_table(cx, &t);
+        // Slicers name a table and its column by their ids in the file.
+        let columns = t.columns.iter().zip(1u32..).map(|(c, n)| c.id.unwrap_or(n)).collect();
+        cx.slicers.tables.push((model.id, columns, model.name.clone()));
         model.id = cx.next_object_id();
         sheet.tables.push(model);
     }
@@ -1125,6 +1129,7 @@ mod tests {
             shared_formula_bytes: 0,
             legacy_formulas: vec![],
             pivot_charts: vec![],
+            slicers: Default::default(),
             chart_budget: crate::chart::ChartReadBudget::new(),
         }
     }

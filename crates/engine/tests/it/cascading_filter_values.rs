@@ -50,7 +50,10 @@ fn slicer_criteria_outside_the_sheet_filters_columns_are_still_applied() {
     assert_eq!(sh.autofilter.as_ref().unwrap().range.a1(), "A1:A3");
     assert!(!sh.is_row_hidden(1));
     assert!(sh.is_row_hidden(2));
-    assert_eq!(filter_values(&s.doc().unwrap().wb, 0, 0), vec![("one".into(), true)]);
+    // The table keeps the slicer's filter itself, so it is saved with it; like any other table's
+    // filter it doesn't shorten the list's choices.
+    assert_eq!(sh.tables[0].filter.len(), 1);
+    assert_eq!(filter_values(&s.doc().unwrap().wb, 0, 0), vec![("one".into(), true), ("two".into(), true)]);
 
     s.execute("data.reapply", json!({})).unwrap();
     assert!(s.doc().unwrap().wb.active().unwrap().is_row_hidden(2));

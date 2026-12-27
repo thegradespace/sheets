@@ -38,6 +38,8 @@ pub struct Ctx<'a> {
     /// PivotCharts (by chart id) and their series' cached points, checked against the cells once
     /// every sheet is read.
     pub pivot_charts: Vec<(u32, Vec<crate::chart::PivotSeriesCache>)>,
+    /// The workbook's slicer caches, and the current sheet's slicer frames and tables.
+    pub slicers: crate::slicers::SlicersIn,
     /// Shared point-expansion budget across all charts in the workbook.
     pub chart_budget: crate::chart::ChartReadBudget,
     /// Kept extensions of the current sheet's `<extLst>` (URI, rebuilt XML), until attached.
@@ -340,6 +342,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         cell_pictures: vec![],
         cf_ext_ids: vec![],
         pivot_charts: vec![],
+        slicers: Default::default(),
         chart_budget: crate::chart::ChartReadBudget::new(),
         sheet_exts: vec![],
         sheet_exts_dropped: vec![],
@@ -364,6 +367,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
     };
     // The code of Python cells, which their formulas name by index.
     cx.python = crate::python_part::read(&mut cx, &wb_rels)?;
+    crate::slicers::read_caches(&mut cx, &wb_rels)?;
     let mut wb = Workbook::new();
     wb.sheets.clear();
 
@@ -484,7 +488,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
             };
             let text = d.text.trim();
             let lname = name.to_ascii_lowercase();
-            if lname == "_xlnm._filterdatabase" {
+            if lname == "_xlnm._filterdatabase" || crate::slicers::is_cache_name(name, text) {
                 continue;
             }
             if lname.starts_with("_xlchart.") {

@@ -70,7 +70,7 @@ const SHEET: &[Allowed] = &[
 
 /// Sheet extension elements the sheet reader models (x14 conditional formats, data validations,
 /// sparklines).
-const SHEET_MODELLED: &[&str] = &["conditionalFormattings", "dataValidations", "sparklineGroups"];
+const SHEET_MODELLED: &[&str] = &["conditionalFormattings", "dataValidations", "slicerList", "sparklineGroups"];
 
 /// Longest attribute value kept (the kept attributes are flags and small numbers).
 const MAX_VALUE: usize = 32;
@@ -149,6 +149,10 @@ pub(crate) fn keep_workbook(cx: &mut Ctx<'_>, ext_lst: Option<&El>, p: &mut Pres
     let mut lost = vec![];
     for ext in list.kids("ext") {
         let u = uri(ext);
+        // `slicers.rs` reads these, and says so when it can't.
+        if ext.child("slicerCaches").is_some() {
+            continue;
+        }
         if kept.iter().any(|k| k.eq_ignore_ascii_case(u)) {
             continue;
         }

@@ -5,8 +5,8 @@
 //! [`super::data::apply_filter`] hides the rows. Creating a slicer (`insert.slicer` /
 //! `table.insertSlicer`) selects everything, i.e. applies no filter.
 
-use gridcraft_core::CellRef;
-use gridcraft_model::{Anchor, AnchorMode, AutoFilter, FilterCriterion, Slicer, Workbook};
+use gridcraft_core::{CellRef, RangeRef};
+use gridcraft_model::{Anchor, AnchorMode, AutoFilter, FilterCriterion, Sheet, Slicer, Workbook};
 use serde_json::{Value as Json, json};
 
 use super::{
@@ -76,26 +76,60 @@ pub fn slicer_items(wb: &Workbook, sheet: usize, sl: &Slicer) -> Vec<(String, bo
         .collect()
 }
 
-/// Writes the slicer's current selection into the sheet filter and re-applies it.
-fn reapply_slicer(wb: &mut Workbook, sheet: usize, id: u32) {
-    let info = wb.sheet(sheet).and_then(|sh| {
-        let sl = sh.slicers.iter().find(|s| s.id == id)?;
-        let t = sh.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&sl.table))?;
-        let ci = t.column_index(&sl.column)?;
-        Some((t.range, t.range.start.col + ci as u32, sl.selected.clone()))
-    });
-    let Some((table_range, abs_col, selected)) = info else { return };
-    {
-        let Some(sh) = wb.sheet_mut(sheet) else { return };
-        let af = sh.autofilter.get_or_insert_with(|| AutoFilter { range: table_range, criteria: vec![] });
-        let off = abs_col.saturating_sub(af.range.start.col);
-        af.criteria.retain(|(o, _)| *o != off);
-        if let Some(values) = selected {
-            let identities = values.iter().map(|v| super::data::slicer_identity_token(v)).collect();
-            af.criteria.push((off, FilterCriterion::Values { values, blanks: false, identities }));
+/// The table (its place on the sheet) and the column in it that slicer `id` filters.
+fn target(sh: &Sheet, id: u32) -> Option<(usize, u32)> {
+    let sl = sh.slicers.iter().find(|s| s.id == id)?;
+    let ti = sh.tables.iter().position(|t| t.name.eq_ignore_ascii_case(&sl.table))?;
+    let ci = sh.tables.get(ti)?.column_index(&sl.column)?;
+    Some((ti, u32::try_from(ci).ok()?))
+}
+
+/// Replaces the filter on column `col` of table `ti` and hides the rows it leaves out.
+///
+/// A table is filtered through the sheet's AutoFilter, which takes over the criteria the table was
+/// opened with. When the sheet's AutoFilter is on other cells (another table, or a plain list), it
+/// is left alone and the table keeps its criteria itself.
+fn set_criterion(wb: &mut Workbook, sheet: usize, (ti, col): (usize, u32), criterion: Option<FilterCriterion>) {
+    let Some(sh) = wb.sheet_mut(sheet) else { return };
+    let Some(t) = sh.tables.get_mut(ti) else { return };
+    let range = t.data_range().map_or(t.range, |d| RangeRef::new(t.range.start, d.end));
+    // The criteria are saved with the table only while its filter buttons are on.
+    t.filter_button |= criterion.is_some();
+    let elsewhere = sh.autofilter.as_ref().is_some_and(|af| af.range.start.row != range.start.row || !af.range.intersects(&range));
+    if elsewhere {
+        t.filter.retain(|(o, _)| *o != col);
+        t.filter.extend(criterion.map(|c| (col, c)));
+        super::data::apply_filters_over(wb, sheet, range);
+        return;
+    }
+    let kept = std::mem::take(&mut t.filter);
+    let af = sh.autofilter.get_or_insert_with(|| AutoFilter { range, criteria: vec![] });
+    // The AutoFilter may cover only some of the table's columns: it grows to all of them.
+    if let Some(shift) = af.range.start.col.checked_sub(range.start.col).filter(|_| af.range.width() < range.width()) {
+        af.range = range;
+        for (o, _) in &mut af.criteria {
+            *o = o.saturating_add(shift);
         }
     }
+    for (o, c) in kept {
+        if !af.criteria.iter().any(|(k, _)| *k == o) {
+            af.criteria.push((o, c));
+        }
+    }
+    af.criteria.retain(|(o, _)| *o != col);
+    af.criteria.extend(criterion.map(|c| (col, c)));
     super::data::apply_filter(wb, sheet);
+}
+
+/// Writes the slicer's current selection into its table's filter and re-applies it.
+fn reapply_slicer(wb: &mut Workbook, sheet: usize, id: u32) {
+    let Some(at) = wb.sheet(sheet).and_then(|sh| target(sh, id)) else { return };
+    let selected = wb.sheet(sheet).and_then(|sh| sh.slicers.iter().find(|s| s.id == id)).and_then(|s| s.selected.clone());
+    let criterion = selected.map(|values| {
+        let identities = values.iter().map(|v| super::data::slicer_identity_token(v)).collect();
+        FilterCriterion::Values { values, blanks: false, identities }
+    });
+    set_criterion(wb, sheet, at, criterion);
 }
 
 fn insert_slicer(s: &mut Session, p: &Json) -> Result<Json> {
@@ -234,24 +268,17 @@ fn slicer_select_all(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 fn slicer_delete(s: &mut Session, p: &Json) -> Result<Json> {
-    let (idx, id) = find_slicer(s, p)?;
+    let (_, id) = find_slicer(s, p)?;
     let sheet = s.doc()?.wb.active_sheet();
-    // Absolute column of the slicer, so its filter criterion can be removed too.
-    let abs_col = s.doc().ok().and_then(|d| {
-        let sh = d.wb.active()?;
-        let sl = sh.slicers.get(idx)?;
-        let t = sh.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&sl.table))?;
-        let ci = t.column_index(&sl.column)?;
-        Some(t.range.start.col + ci as u32)
-    });
+    let at = s.doc()?.wb.active().and_then(|sh| target(sh, id));
     edit(s, |cx| {
-        let sh = cx.sheet_mut(sheet)?;
-        sh.slicers.retain(|x| x.id != id);
-        if let (Some(abs), Some(af)) = (abs_col, sh.autofilter.as_mut()) {
-            let off = abs.saturating_sub(af.range.start.col);
-            af.criteria.retain(|(o, _)| *o != off);
+        cx.sheet_mut(sheet)?.slicers.retain(|x| x.id != id);
+        // Its filter goes with it, unless another slicer filters the same column.
+        if let Some(at) = at
+            && !cx.wb.sheet(sheet).is_some_and(|sh| sh.slicers.iter().any(|o| target(sh, o.id) == Some(at)))
+        {
+            set_criterion(&mut cx.wb, sheet, at, None);
         }
-        super::data::apply_filter(&mut cx.wb, sheet);
         cx.structural = true;
         Ok(Json::Null)
     })
