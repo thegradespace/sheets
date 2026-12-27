@@ -374,6 +374,14 @@ pub fn ask(app: &mut SheetApp, ctx: Option<&egui::Context>) {
 }
 
 fn plan(app: &mut SheetApp, task: Task, ctx: Option<&egui::Context>) {
+    // Nothing to send with: say so now, not after asking whether to send. A keychain that can't
+    // be read is reported by `send`.
+    if matches!(app.assistant.keys.read(app.ui.assistant.provider), Ok(None)) {
+        app.assistant.waiting = None;
+        app.assistant.error = Some(Error::NoKey);
+        app.assistant.show_key = true;
+        return;
+    }
     if app.ui.assistant.ask_first {
         app.assistant.waiting = Some(task);
     } else {

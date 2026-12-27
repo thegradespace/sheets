@@ -42,3 +42,15 @@ fn text_that_is_not_a_number_gets_no_button() {
     let h = harness("B3");
     assert!(h.query_by_label("Error checking options").is_none());
 }
+
+#[test]
+fn a_circular_reference_explains_itself() {
+    let mut h = harness("B2");
+    h.state_mut().session.execute("cell.set", json!({"cell": "D4", "input": "=D4+1"})).unwrap();
+    h.state_mut().session.execute("selection.set", json!({"cell": "D4"})).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Error checking options").click();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("This formula needs its own answer").is_some());
+    assert!(h.query_by_label("Convert to Number").is_none());
+}

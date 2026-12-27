@@ -447,6 +447,12 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
             let _ = write!(core, "<{tag}>{}</{tag}>", esc(v));
         }
     }
+    // The date the workbook was first made. Only what reads as a date and time: anything else
+    // makes Excel call the file damaged.
+    let is_date = |v: &str| v.len() >= 4 && v.len() <= 40 && v.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | '.' | '+' | 'T' | 'Z'));
+    if is_date(&p.created) {
+        let _ = write!(core, "<dcterms:created xsi:type=\"dcterms:W3CDTF\">{}</dcterms:created>", esc(&p.created));
+    }
     core.push_str("</cp:coreProperties>");
     out.part("docProps/core.xml", Some("application/vnd.openxmlformats-package.core-properties+xml"), core.into_bytes());
     let mut app = String::from(XML_DECL);

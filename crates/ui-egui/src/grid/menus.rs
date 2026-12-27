@@ -480,9 +480,12 @@ pub(super) fn error_check_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, 
         return;
     }
     let Some(active) = app.session.active().map(|d| d.selection.active) else { return };
-    if sh.cell(active).and_then(gridcraft_engine::cmd::formulas::number_stored_as_text).is_none() {
+    let cell_there = sh.cell(active);
+    let circular = cell_there.is_some_and(|c| matches!(c.value, gridcraft_engine::core::Value::Error(gridcraft_engine::core::CellError::Circ)));
+    if !circular && cell_there.and_then(gridcraft_engine::cmd::formulas::number_stored_as_text).is_none() {
         return;
     }
+    let title = if circular { "Circular Reference" } else { "Number Stored as Text" };
     let cell = geo.cell_rect(sh, active);
     let size = vec2(18.0, 18.0);
     // Left of the cell, or right of it when that would cover the row headings.
@@ -492,7 +495,7 @@ pub(super) fn error_check_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, 
         return;
     }
     let lang = crate::i18n::current(ui.ctx());
-    let resp = ui.interact(tag, egui::Id::unique("gridcraft.error_check_tag"), Sense::click()).on_hover_text(lang.tr("Number Stored as Text"));
+    let resp = ui.interact(tag, egui::Id::unique("gridcraft.error_check_tag"), Sense::click()).on_hover_text(lang.tr(title));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, lang.tr("Error checking options")));
     let t = Tokens::get(ui.ctx());
     let p = ui.painter();
@@ -508,8 +511,13 @@ pub(super) fn error_check_tag(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, 
     ));
     p.text(c, egui::Align2::CENTER_CENTER, "!", egui::FontId::proportional(10.0), t.warning_ink);
     egui::Popup::menu(&resp).show(|ui| {
-        ui.label(egui::RichText::new(lang.tr("Number Stored as Text")).strong());
+        ui.label(egui::RichText::new(lang.tr(title)).strong());
         ui.separator();
+        if circular {
+            ui.set_max_width(300.0);
+            ui.label(lang.tr("This formula needs its own answer, directly or through other cells, so it can't be worked out. Change it so that it leaves out this cell."));
+            return;
+        }
         if ui.button(lang.tr("Convert to Number")).clicked() {
             app.run_or_alert("formulas.convertToNumber", json!({}));
             ui.close();

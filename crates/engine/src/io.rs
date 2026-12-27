@@ -297,9 +297,18 @@ pub(crate) fn csv_options(delimiter: u8, as_text: bool) -> gridcraft_xlsx::CsvOp
 fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, Vec<String>)> {
     let kind = FileKind::from_path(name);
     let sniffed = gridcraft_xlsx::sniff(bytes);
+    if std::path::Path::new(name).extension().is_some_and(|x| x.eq_ignore_ascii_case("numbers")) {
+        return Err(EngineError::Other(format!(
+            "We can't open '{name}': it's an Apple Numbers file. In Numbers, choose File, Export To, Excel, then open the Excel file here."
+        )));
+    }
+    if sniffed == gridcraft_xlsx::Format::Unknown && kind.is_none() && !bytes.is_empty() {
+        return Err(EngineError::Other(format!(
+            "We can't open '{name}': it isn't a workbook, a CSV file or another kind of file Gradespace Sheets reads."
+        )));
+    }
     if sniffed == gridcraft_xlsx::Format::Xls {
-        let (wb, report) =
-            gridcraft_xlsx::read_xls_with(bytes, XLSX_FUNCTIONS).map_err(|e| EngineError::Other(format!("We can't open '{name}': {e}")))?;
+        let (wb, report) = gridcraft_xlsx::read_xls_with(bytes, XLSX_FUNCTIONS).map_err(|e| unreadable(name, &e))?;
         return Ok((wb, report.warnings));
     }
     if sniffed == gridcraft_xlsx::Format::LegacyBinary {
@@ -318,18 +327,16 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
     };
     if let Some(import) = import {
         let read = if import == FileKind::Ods { gridcraft_xlsx::read_ods } else { gridcraft_xlsx::read_xlsb };
-        let (wb, report) = read(bytes).map_err(|e| EngineError::Other(format!("We can't import '{name}': {e}")))?;
+        let (wb, report) = read(bytes).map_err(|e| unreadable(name, &e))?;
         return Ok((wb, report.warnings));
     }
     // Text named `.xlsx` is read as text.
     if sniffed == gridcraft_xlsx::Format::Xlsx || (kind == Some(FileKind::Xlsx) && sniffed != gridcraft_xlsx::Format::Csv) {
         // Google Sheets' export wrapper is read as the formula inside when GridCraft calculates it (#2871).
         let (wb, report) = gridcraft_xlsx::read_xlsx_with(bytes, (XLSX_FUNCTIONS, &gridcraft_calc::is_known_function as &dyn Fn(&str) -> bool))
-            .map_err(|e| {
-                EngineError::Other(match (&e, gridcraft_xlsx::oversized_part(bytes)) {
-                    (gridcraft_xlsx::IoError::TooLarge(_), Some((part, size))) => part_too_large_message(name, &part, size),
-                    _ => format!("We can't open '{name}': {e}"),
-                })
+            .map_err(|e| match (&e, gridcraft_xlsx::oversized_part(bytes)) {
+                (gridcraft_xlsx::IoError::TooLarge(_), Some((part, size))) => EngineError::Other(part_too_large_message(name, &part, size)),
+                _ => unreadable(name, &e),
             })?;
         return Ok((wb, report.warnings));
     }
@@ -651,7 +658,9 @@ pub fn save_bytes(wb: &Workbook, path: &str) -> Result<Vec<u8>> {
     // a typo like `.cvs` would otherwise produce a file no other app recognises.
     let Some(kind) = FileKind::from_path(path) else {
         let name = std::path::Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or(path);
-        return Err(EngineError::Other(format!("{name}: unknown file format. Save as .xlsx, .csv, .tsv, .json or .html.")));
+        return Err(EngineError::Other(format!(
+            "We can't save '{name}': Gradespace Sheets doesn't write that kind of file. End the name with .xlsx, .csv, .tsv, .json or .html."
+        )));
     };
     save_bytes_as(wb, path, kind)
 }
@@ -1162,6 +1171,56 @@ fn script_sandbox_check(path: &str) -> Result<()> {
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_READ_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+/// What a file-system error says, without the operating system's "(os error 13)".
+#[cfg(not(target_arch = "wasm32"))]
+fn plain_reason(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    text.split_once(" (os error").map_or(text.as_str(), |(reason, _)| reason).trim_end_matches('.').to_lowercase()
+}
+
+/// Why a file couldn't be opened, and what to do about it.
+#[cfg(not(target_arch = "wasm32"))]
+fn cant_open(path: &str, e: &std::io::Error) -> EngineError {
+    use std::io::ErrorKind;
+    EngineError::Other(match e.kind() {
+        ErrorKind::NotFound => format!("We can't find '{path}'. It may have been moved, renamed or deleted."),
+        ErrorKind::PermissionDenied => {
+            format!("We can't open '{path}': you don't have permission to read it. Ask the person who owns it, or change its permissions.")
+        }
+        _ => format!("We can't open '{path}': {}.", plain_reason(e)),
+    })
+}
+
+/// Why a file couldn't be saved, and what to do about it. The workbook itself is still open.
+#[cfg(not(target_arch = "wasm32"))]
+fn cant_save(path: &str, e: &std::io::Error) -> EngineError {
+    use std::io::ErrorKind;
+    EngineError::Other(match e.kind() {
+        ErrorKind::NotFound => format!("We can't save '{path}': its folder isn't there any more. Save the workbook in another folder."),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+            format!("We can't save '{path}': you don't have permission to change that folder. Save the workbook somewhere else, such as Documents.")
+        }
+        ErrorKind::StorageFull => {
+            format!("We can't save '{path}': the disk is full. Free some space, then save again. Your changes are still here.")
+        }
+        _ => format!("We can't save '{path}': {}. Your changes are still here.", plain_reason(e)),
+    })
+}
+
+/// Why a workbook's contents couldn't be read. The technical cause goes to the log.
+fn unreadable(name: &str, e: &gridcraft_xlsx::IoError) -> EngineError {
+    use gridcraft_xlsx::IoError;
+    EngineError::Other(match e {
+        IoError::Zip(_) | IoError::Xml(_) => {
+            log::warn!("a workbook could not be read: {e}");
+            format!(
+                "We can't open '{name}': the file is damaged, or it isn't a workbook. If you have another copy, such as a backup or the email it came in, open that one."
+            )
+        }
+        _ => format!("We can't open '{name}': {e}"),
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_file(path: &str) -> Result<Vec<u8>> {
     use std::io::Read;
@@ -1169,20 +1228,20 @@ pub fn read_file(path: &str) -> Result<Vec<u8>> {
     // Checked before opening: opening a FIFO nobody writes to blocks the calling (GUI) thread.
     // shortcut: a FIFO swapped in between this check and the open still blocks; close that with
     // O_NONBLOCK when the crate takes a libc dependency.
-    if !std::fs::metadata(path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?.is_file() {
-        return Err(EngineError::Other(format!("{path}: only regular files can be opened")));
+    if !std::fs::metadata(path).map_err(|e| cant_open(path, &e))?.is_file() {
+        return Err(EngineError::Other(format!("We can't open '{path}': only regular files can be opened.")));
     }
-    let f = std::fs::File::open(path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    let f = std::fs::File::open(path).map_err(|e| cant_open(path, &e))?;
     // A symlink to an endless device reports length 0 but streams forever, so metadata
     // alone never bounds the read: require a real file and cap the bytes actually taken.
-    if !f.metadata().map_err(|e| EngineError::Other(format!("{path}: {e}")))?.is_file() {
-        return Err(EngineError::Other(format!("{path}: only regular files can be opened")));
+    if !f.metadata().map_err(|e| cant_open(path, &e))?.is_file() {
+        return Err(EngineError::Other(format!("We can't open '{path}': only regular files can be opened.")));
     }
     let mut buf = Vec::new();
     let mut limited = (&f).take(MAX_READ_BYTES + 1);
-    limited.read_to_end(&mut buf).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    limited.read_to_end(&mut buf).map_err(|e| cant_open(path, &e))?;
     if buf.len() as u64 > MAX_READ_BYTES {
-        return Err(EngineError::Other("files larger than 2 GB aren't supported".into()));
+        return Err(EngineError::Other("This file is larger than 2 GB, the most Gradespace Sheets can open.".into()));
     }
     Ok(buf)
 }
@@ -1223,7 +1282,7 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
     }
     let mut f = opts.open(&tmp).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        EngineError::Other(format!("{path}: {e}"))
+        cant_save(path, &e)
     })?;
     // The replacement belongs to the saving user's primary group: restore the old file's group and
     // then its mode. When the group can't be restored its access is dropped rather than handed to a
@@ -1234,7 +1293,7 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
         let _ = std::os::unix::fs::fchown(&f, None, Some(m.gid()));
         let group_kept = f.metadata().map(|now| now.gid() == m.gid()).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            EngineError::Other(format!("{path}: {e}"))
+            cant_save(path, &e)
         })?;
         // Best effort: a file system that can't change modes keeps the owner-only one. Without the
         // group, the old owner and other bits are kept and the group, setuid and setgid bits dropped.
@@ -1251,14 +1310,14 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
     let synced = |f: &std::fs::File| f.sync_all().or_else(|e| if full_sync_unsupported(&e) { Ok(()) } else { Err(e) });
     f.write_all(bytes).and_then(|()| f.flush()).and_then(|()| synced(&f)).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        EngineError::Other(format!("{path}: {e}"))
+        cant_save(path, &e)
     })?;
     drop(f);
     std::fs::rename(&tmp, path).map_err(|e| {
         // A write or rename that fails (full disk, the workbook locked by another app) leaves
         // no temporary file beside the user's workbook.
         let _ = std::fs::remove_file(&tmp);
-        EngineError::Other(format!("{path}: {e}"))
+        cant_save(path, &e)
     })?;
     // Make the rename itself durable. Best effort: the workbook is already in place, so a
     // directory that can't be opened or synced (some file systems) is not a failed save.

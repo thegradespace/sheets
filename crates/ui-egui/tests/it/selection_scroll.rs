@@ -364,3 +364,18 @@ fn ctrl_shift_right_on_a_whole_column_follows_across_and_keeps_the_rows() {
     assert!(scroll(&h).x > 0.0, "the view follows the extension across");
     assert_eq!(scroll(&h).y, down, "the view stays on the rows it showed");
 }
+
+#[test]
+fn going_to_a_far_column_shows_it() {
+    for cell in ["AZ100", "ZZ5000", "XFD1048576"] {
+        let mut h = harness();
+        h.state_mut().session.execute("selection.set", json!({"cell": cell})).unwrap();
+        h.state_mut().grid.ensure_visible = true;
+        h.run_steps(2);
+        let app = h.state();
+        let sheet = app.session.active().unwrap().wb.active().unwrap();
+        let geo = Geo::new(sheet, app.grid.rect.unwrap(), app.view().scroll);
+        let at = geo.cell_rect(sheet, CellRef::parse(cell).unwrap());
+        assert!(visible(&h, cell), "{cell} is at {at:?}, in view are {:?}", geo.cells);
+    }
+}

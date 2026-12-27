@@ -422,3 +422,17 @@ fn an_answer_waits_for_the_window_that_asked() {
     assert_eq!(shown(&app, "D2"), "600", "{:?} {:?}", app.assistant.message, app.assistant.error);
     assert_eq!(service.sent.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn with_no_key_go_asks_for_one_instead_of_offering_send() {
+    let (mut app, service) = app_with_key();
+    app.assistant.keys = Arc::new(MemoryKeys::default());
+    app.ui.assistant.ask_first = true;
+    app.assistant.doing.request = "Add up each month".to_owned();
+    work::go(&mut app, None);
+    assert!(app.assistant.waiting.is_none(), "nothing to press Send on");
+    assert_eq!(app.assistant.error, Some(Error::NoKey));
+    assert!(app.assistant.show_key);
+    assert_eq!(app.assistant.doing.request, "Add up each month", "what was typed is kept");
+    assert!(service.sent.lock().unwrap().is_empty());
+}

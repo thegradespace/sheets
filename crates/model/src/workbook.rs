@@ -202,6 +202,10 @@ pub struct DocProps {
     pub company: String,
     pub keywords: String,
     pub description: String,
+    /// When the workbook was first made, as the file writes it (`2024-03-04T09:30:00Z`); empty
+    /// when it doesn't say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created: String,
 }
 
 /// How a CSV file's dates and money were read.

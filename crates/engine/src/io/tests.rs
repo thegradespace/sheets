@@ -1246,3 +1246,44 @@ fn json_without_sheets_keeps_its_text_defaults() -> std::result::Result<(), Box<
     assert_eq!(wb.macros, saved.macros);
     Ok(())
 }
+
+#[test]
+fn messages_about_files_use_plain_words() {
+    let plain = |e: &str| {
+        for word in ["os error", "EOCD", "zip", "Op("] {
+            assert!(!e.contains(word), "{e}");
+        }
+    };
+    let dir = std::env::temp_dir().join(format!("gc_plain_words_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("gone.xlsx").to_string_lossy().into_owned();
+    let e = read_file(&missing).unwrap_err().to_string();
+    assert!(e.contains("We can't find"), "{e}");
+    plain(&e);
+    let nowhere = dir.join("no such folder").join("a.xlsx").to_string_lossy().into_owned();
+    let e = write_file(&nowhere, b"x").unwrap_err().to_string();
+    assert!(e.contains("another folder"), "{e}");
+    plain(&e);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let e = write_file(&locked.join("a.xlsx").to_string_lossy(), b"x").unwrap_err().to_string();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(e.contains("permission"), "{e}");
+        plain(&e);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let e = open_bytes("cut short.xlsx", b"PK\x03\x04 and then nothing useful").unwrap_err().to_string();
+    assert!(e.contains("damaged"), "{e}");
+    plain(&e);
+    for bytes in [b"PK\x03\x04junk".as_slice(), b"just text"] {
+        let e = open_bytes("Budget.numbers", bytes).unwrap_err().to_string();
+        assert!(e.contains("Export To"), "{e}");
+    }
+    let e = open_bytes("photo.raw", &[0, 1, 2, 3, 0, 0, 9]).unwrap_err().to_string();
+    assert!(e.contains("isn't a workbook"), "{e}");
+}

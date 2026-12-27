@@ -153,6 +153,11 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             max_x = if pg.cols_complete { (ex as f32 - g.cells.width() / g.z).max(0.0) } else { 1.0e9 };
             max_y = if pg.rows_complete { (ey as f32 - g.cells.height() / g.z).max(0.0) } else { 1.0e9 };
         }
+    } else {
+        // Far enough for the last row and column to be wholly in view in a small window too.
+        let g = make_geo(app, view.scroll);
+        max_x = max_x.max((lines.ci.start(MAX_COLS) - ((g.cells.width() - 4.0) / g.z) as f64) as f32);
+        max_y = max_y.max((lines.ri.start(MAX_ROWS) - ((g.cells.height() - 4.0) / g.z) as f64) as f32);
     }
     view.scroll.x = view.scroll.x.min(max_x);
     view.scroll.y = view.scroll.y.min(max_y);
@@ -343,7 +348,7 @@ impl<F: Fn(&mut SheetApp, egui::Vec2) -> Geo> ActiveCellVisibility<'_, F> {
             if cr.left() < area.left() {
                 view.scroll.x -= (area.left() - cr.left()) / geo.z;
             } else if cr.right() > area.right() - 2.0 {
-                view.scroll.x += ((cr.right() - area.right() + 2.0) / geo.z).min(cr.left() - area.left());
+                view.scroll.x += (cr.right() - area.right() + 2.0).min(cr.left() - area.left()) / geo.z;
             }
         } else if from.is_some_and(|f| f.col >= geo.fc) {
             view.scroll.x = 0.0;
@@ -355,7 +360,15 @@ impl<F: Fn(&mut SheetApp, egui::Vec2) -> Geo> ActiveCellVisibility<'_, F> {
             view.scroll.x = before.x;
         }
         view.scroll = view.scroll.max(egui::Vec2::ZERO);
+        let left = geo.cells.left();
         *geo = (self.make_geo)(app, view.scroll);
+        // Longer row numbers further down widen their margin and push the cell to the right.
+        let cr = geo.cell_rect(sh, target);
+        let over = cr.right() - geo.cells.right() + 2.0;
+        if geo.cells.left() > left && target.col >= geo.fc && over > 0.0 && !extended.is_some_and(|r| r.is_full_rows()) {
+            view.scroll.x += over.min(cr.left() - geo.cells.left() - geo.frozen_w).max(0.0) / geo.z;
+            *geo = (self.make_geo)(app, view.scroll);
+        }
     }
 }
 

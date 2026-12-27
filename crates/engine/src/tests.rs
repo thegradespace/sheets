@@ -8595,3 +8595,13 @@ fn a_refused_cut_paste_leaves_the_cut_to_paste_plainly() {
     s.execute("edit.paste", json!({})).unwrap();
     assert_eq!((v(&s, "E1"), v(&s, "C3"), v(&s, "D3")), (Value::Empty, Value::Number(1.0), Value::Number(2.0)));
 }
+
+#[test]
+fn formula_messages_name_what_was_typed() {
+    let mut s = s();
+    let e = s.execute("cell.set", json!({"cell": "A1", "input": "=2**3"})).unwrap_err().to_string();
+    assert!(e.contains("unexpected `*`") && !e.contains("Op("), "{e}");
+    let e = s.execute("cell.set", json!({"cell": "A1", "input": "='[Prices.xlsx]Sheet1'!A1*2"})).unwrap_err().to_string();
+    assert!(e.contains("another workbook"), "{e}");
+    s.execute("cell.set", json!({"cell": "A1", "input": "=Sheet1!B1"})).unwrap();
+}

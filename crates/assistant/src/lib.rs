@@ -137,7 +137,7 @@ impl Error {
     /// A sentence for the panel.
     pub fn message(&self) -> &'static str {
         match self {
-            Self::NoKey => "No key is saved for this service.",
+            Self::NoKey => "No key is saved for this service yet. Add yours under Key in this panel.",
             Self::Unauthorised => "The service did not accept the key. Check it under Key in this panel.",
             Self::RateLimited => "The service is busy or the account has reached its limit. Try again in a minute.",
             Self::Refused => "The service declined to answer this request.",

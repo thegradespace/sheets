@@ -103,7 +103,22 @@ fn describe(t: &Tok) -> String {
         Tok::RParen => "`)`".into(),
         Tok::Comma => "`,`".into(),
         Tok::Eof => "end of formula".into(),
-        other => format!("{other:?}"),
+        Tok::Number(n) => format!("`{n}`"),
+        Tok::Text(s) => format!("the text \"{s}\""),
+        Tok::Bool(b) => if *b { "`TRUE`" } else { "`FALSE`" }.into(),
+        Tok::Error(e) => format!("`{}`", e.as_str()),
+        Tok::Word(w) => format!("`{w}`"),
+        Tok::Sheet(first, None) => format!("`{first}!`"),
+        Tok::Sheet(first, Some(last)) => format!("`{first}:{last}!`"),
+        Tok::Func(name) => format!("`{name}(`"),
+        Tok::Struct(inner) => format!("`[{inner}]`"),
+        Tok::Op(op) => format!("`{op}`"),
+        Tok::LParen => "`(`".into(),
+        Tok::LBrace => "`{`".into(),
+        Tok::RBrace => "`}`".into(),
+        Tok::Semicolon => "`;`".into(),
+        Tok::Colon | Tok::Trim(_) => "`:`".into(),
+        Tok::Space => "a space".into(),
     }
 }
 
