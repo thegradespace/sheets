@@ -1,6 +1,4 @@
-use super::{
-    ACCOUNTING, BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, Theme, apply_style, bad, str_param,
-};
+use super::{BorderLine, BorderStyle, Borders, COMMA, Color, Fill, Json, NumFmt, Result, Session, Style, Theme, apply_style, bad, str_param};
 
 /// Built-in cell styles (our own palette).
 pub fn builtin_cell_style(name: &str, theme: &Theme) -> Option<Style> {
@@ -93,10 +91,10 @@ pub fn builtin_cell_style(name: &str, theme: &Theme) -> Option<Style> {
             s.borders.top = BorderLine { style: BorderStyle::Thin, color: accent(4, 0) };
             s.borders.bottom = BorderLine { style: BorderStyle::Double, color: accent(4, 0) };
         }
-        "Currency" => s.num_fmt = NumFmt::new(ACCOUNTING),
+        "Currency" => s.num_fmt = NumFmt::new(gridcraft_core::region::active().accounting_format()),
         "Comma" => s.num_fmt = NumFmt::new(COMMA),
         "Percent" => s.num_fmt = NumFmt::new("0%"),
-        "Currency [0]" => s.num_fmt = NumFmt::new("_(\"$\"* #,##0_);_(\"$\"* \\(#,##0\\);_(\"$\"* \"-\"_);_(@_)"),
+        "Currency [0]" => s.num_fmt = NumFmt::new(&gridcraft_core::region::active().accounting_format().replace("0.00", "0").replace("??", "")),
         "Comma [0]" => s.num_fmt = NumFmt::new("_(* #,##0_);_(* \\(#,##0\\);_(* \"-\"_);_(@_)"),
         n => {
             // AccentN, 20%/40%/60% - AccentN

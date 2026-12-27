@@ -82,6 +82,7 @@ pub fn open_bytes_with(name: &str, bytes: &[u8], password: Option<&str>, csv_as_
     if gridcraft_xlsx::sniff(bytes) != gridcraft_xlsx::Format::Encrypted {
         let (mut wb, warnings) = open_plain(name, bytes, csv_as_text)?;
         fit_imported_rows(&mut wb);
+        wb.own_region = crate::cmd::region::of_file(&wb);
         return Ok((wb, warnings));
     }
     // A scheme no password opens is said straight away, rather than after asking for one.
@@ -96,6 +97,7 @@ pub fn open_bytes_with(name: &str, bytes: &[u8], password: Option<&str>, csv_as_
     }
     let (mut wb, mut warnings) = open_plain(name, &plain, csv_as_text)?;
     fit_imported_rows(&mut wb);
+    wb.own_region = crate::cmd::region::of_file(&wb);
     warnings.insert(0, DECRYPTED_NOTICE.into());
     Ok((wb, warnings))
 }
@@ -277,6 +279,20 @@ fn sane_python_output(v: &gridcraft_core::Value) -> bool {
     }
 }
 
+/// How a text file's fields are read: outside the United States the dates in the region's order
+/// and codes as they are written, both told to the person by the bar under the ribbon.
+pub(crate) fn csv_options(delimiter: u8, as_text: bool) -> gridcraft_xlsx::CsvOptions {
+    let region = gridcraft_core::region::active();
+    let abroad = region.tag != "en-US";
+    gridcraft_xlsx::CsvOptions {
+        delimiter,
+        parse_values: !as_text,
+        dates: if abroad { gridcraft_xlsx::CsvDates::Prefer(region.date_order) } else { gridcraft_xlsx::CsvDates::Infer },
+        keep_codes: abroad,
+        ..Default::default()
+    }
+}
+
 /// Parses bytes that aren't encrypted, as they are.
 fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, Vec<String>)> {
     let kind = FileKind::from_path(name);
@@ -348,7 +364,7 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
             Ok((wb, warnings))
         }
         Some(FileKind::Tsv) => {
-            let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', parse_values: !csv_as_text, ..Default::default() };
+            let opts = csv_options(b'\t', csv_as_text);
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
             // Tab is what makes it a .tsv/.txt; saved as .csv it gets the CSV default.
             wb.csv_delimiter = None;
@@ -356,7 +372,7 @@ fn read_plain(name: &str, bytes: &[u8], csv_as_text: bool) -> Result<(Workbook, 
             Ok((wb, report.warnings))
         }
         _ => {
-            let opts = gridcraft_xlsx::CsvOptions { delimiter: 0, parse_values: !csv_as_text, ..Default::default() };
+            let opts = csv_options(0, csv_as_text);
             let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(bytes, &opts).map_err(|e| EngineError::Other(e.to_string()))?;
             rename_first_sheet(&mut wb, name);
             Ok((wb, report.warnings))
@@ -536,7 +552,7 @@ fn html_table_sheet(table: &html_tables::PageTable, csv_as_text: bool) -> Result
         }
     }
     tsv.push('\n');
-    let opts = gridcraft_xlsx::CsvOptions { delimiter: b'\t', parse_values: !csv_as_text, ..Default::default() };
+    let opts = csv_options(b'\t', csv_as_text);
     let (mut wb, report) = gridcraft_xlsx::read_csv_with_report(tsv.as_bytes(), &opts).map_err(|e| EngineError::Other(e.to_string()))?;
     // Header cells are bold and centred on top of the style the CSV reader gave them, so a date
     // in a header keeps its date format.

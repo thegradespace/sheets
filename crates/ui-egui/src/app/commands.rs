@@ -297,6 +297,19 @@ impl SheetApp {
                     None => Err(format!("unknown language {code:?} (use one of {})", i18n::Language::code_list(", "))),
                 }
             }
+            "app.region.set" => {
+                // `{"region": "en-GB"}`, or `"system"` for the computer's own.
+                let tag = p.get("region").and_then(Json::as_str).unwrap_or("");
+                let offered = gridcraft_engine::core::region::offered();
+                let own = offered.iter().find(|r| r.tag.eq_ignore_ascii_case(tag));
+                if own.is_none() && tag != "system" {
+                    let tags: Vec<&str> = offered.iter().map(|r| r.tag).collect();
+                    return Some(Err(format!("unknown region {tag:?} (use \"system\" or one of {})", tags.join(", "))));
+                }
+                self.ui.region = own.map(|r| r.tag.to_string());
+                self.apply_region();
+                Ok(json!({"region": gridcraft_engine::core::region::default_region().tag}))
+            }
             "app.language.english" => {
                 self.ui.language = i18n::Language::En;
                 Ok(json!({"language": i18n::Language::En}))

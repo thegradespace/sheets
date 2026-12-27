@@ -19,6 +19,7 @@
 use craft_i18n::Folder;
 use craft_i18n::matcher::Matcher;
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use gridcraft_engine::core::{Region, region};
 use gridcraft_engine::model::{CalcMode, CalcSettings, WorkbookView};
 use serde_json::json;
 
@@ -47,6 +48,7 @@ const LABEL_SHARE: f32 = 0.62;
 pub enum OptionsPage {
     #[default]
     General,
+    Region,
     Formulas,
     Editing,
     Save,
@@ -54,12 +56,14 @@ pub enum OptionsPage {
 }
 
 impl OptionsPage {
-    pub const ALL: [OptionsPage; 5] = [OptionsPage::General, OptionsPage::Formulas, OptionsPage::Editing, OptionsPage::Save, OptionsPage::Advanced];
+    pub const ALL: [OptionsPage; 6] =
+        [OptionsPage::General, OptionsPage::Region, OptionsPage::Formulas, OptionsPage::Editing, OptionsPage::Save, OptionsPage::Advanced];
 
     /// The page's name, as a catalog key.
     pub fn title(self) -> &'static str {
         match self {
             OptionsPage::General => "Options|General",
+            OptionsPage::Region => "Region",
             OptionsPage::Formulas => "Formulas",
             OptionsPage::Editing => "Options|Editing",
             OptionsPage::Save => "Options|Save",
@@ -71,6 +75,7 @@ impl OptionsPage {
     fn description(self) -> &'static str {
         match self {
             OptionsPage::General => "Theme, language and what the window shows.",
+            OptionsPage::Region => "New workbooks follow your computer. Change it here for this app.",
             OptionsPage::Formulas => "How and when this workbook calculates.",
             OptionsPage::Editing => "What happens as you type in cells.",
             OptionsPage::Save => "When workbooks are saved.",
@@ -81,6 +86,7 @@ impl OptionsPage {
     fn icon(self) -> Icon {
         match self {
             OptionsPage::General => Icon::Validation,
+            OptionsPage::Region => Icon::Calendar,
             OptionsPage::Formulas => Icon::Function,
             OptionsPage::Editing => Icon::Pen,
             OptionsPage::Save => Icon::Save,
@@ -106,6 +112,8 @@ pub struct OptionsState {
 enum Setting {
     Theme,
     Language,
+    Region,
+    WorkbookRegion,
     FormulaBar,
     HighlightRow,
     AutoComplete,
@@ -231,6 +239,7 @@ fn pages(app: &SheetApp) -> Vec<PageSpec> {
                         },
                     ]
                 }
+                OptionsPage::Region => region_rows(app),
                 OptionsPage::Formulas => match &workbook {
                     Some((calc, _)) => {
                         footnote = Some(lang.tr("Calculation settings are saved with the workbook.").to_owned());
@@ -303,6 +312,44 @@ fn pages(app: &SheetApp) -> Vec<PageSpec> {
             PageSpec { page, title: lang.tr(page.title()).to_owned(), groups, footnote }
         })
         .collect()
+}
+
+/// The country of a region as the lists show it (`United Kingdom`).
+fn country(r: &Region) -> &'static str {
+    r.name.split_once('(').map_or(r.name, |(_, c)| c.trim_end_matches(')'))
+}
+
+/// The Region page: the app's own region, and the open workbook's.
+fn region_rows(app: &SheetApp) -> Vec<Group> {
+    let lang = app.ui.language;
+    // Each list starts with what it follows when nothing is chosen, and says what that is now.
+    let list = |value: Option<&str>, first: &str, follows: &Region| Control::Dropdown {
+        value: value.unwrap_or("system").to_owned(),
+        options: std::iter::once(("system".to_owned(), lang.tr(first).replace("{country}", country(follows))))
+            .chain(region::offered().iter().map(|r| (r.tag.to_owned(), country(r).to_owned())))
+            .collect(),
+    };
+    let system = app.system_region.unwrap_or(region::find("en-US").unwrap_or(region::default_region()));
+    let here = region::default_region();
+    let mut money =
+        row(lang, Setting::Region, "Dates, money and paper", None, list(app.ui.region.as_deref(), "Same as this computer ({country})", system));
+    // An example in the region's own hand.
+    let sample = |v: f64, code: &str| {
+        let format = gridcraft_engine::display::number_format(here.shown_format(code));
+        gridcraft_engine::numfmt::format_value(&gridcraft_engine::core::Value::Number(v), &format, gridcraft_engine::core::DateSystem::D1900).text
+    };
+    // 3 April 2026.
+    money.help = Some(format!("{}, {}, {}", sample(46115.0, "m/d/yyyy"), sample(1234.5, here.currency_format), here.paper()));
+    let mut groups = vec![Group { title: lang.tr("This app").to_owned(), rows: vec![money] }];
+    if let Some(d) = app.session.active() {
+        let own = list(d.wb.own_region.map(|r| r.tag), "Same as this app ({country})", here);
+        let help = Some("Travels with the file, so it reads the same on another computer.");
+        groups.push(Group {
+            title: lang.tr("This workbook").to_owned(),
+            rows: vec![row(lang, Setting::WorkbookRegion, "Region of this workbook", help, own)],
+        });
+    }
+    groups
 }
 
 /// Whether `text` holds the matcher's query; an empty query matches everything.
@@ -636,6 +683,11 @@ fn apply(app: &mut SheetApp, ui: &mut Ui, edit: Edit) {
         Edit::Bool(setting, on) => set_bool(app, setting, on),
         Edit::Choice(Setting::Theme, mode) => app.run_or_alert("view.theme", json!({"mode": mode})),
         Edit::Choice(Setting::Language, code) => app.run_or_alert("app.language.set", json!({"language": code})),
+        Edit::Choice(Setting::Region, tag) => app.run_or_alert("app.region.set", json!({"region": tag})),
+        Edit::Choice(Setting::WorkbookRegion, tag) => {
+            let own = (tag != "system").then_some(tag);
+            app.run_or_alert("workbook.region", json!({"region": own}));
+        }
         Edit::Choice(Setting::CalcMode, mode) => app.run_or_alert("formulas.calculationOptions", json!({"mode": mode})),
         Edit::Choice(..) => {}
         Edit::Text(setting, text) => {
@@ -698,6 +750,18 @@ fn reset_page(app: &mut SheetApp, page: OptionsPage) {
                 Setting::HorizontalScroll => WorkbookView::default().show_horizontal_scroll,
                 Setting::VerticalScroll => WorkbookView::default().show_vertical_scroll,
                 Setting::SheetTabs => WorkbookView::default().show_sheet_tabs,
+                Setting::Region => {
+                    if app.ui.region.is_some() {
+                        app.run_or_alert("app.region.set", json!({"region": "system"}));
+                    }
+                    continue;
+                }
+                Setting::WorkbookRegion => {
+                    if app.session.active().is_some_and(|d| d.wb.own_region.is_some()) {
+                        app.run_or_alert("workbook.region", json!({"region": null}));
+                    }
+                    continue;
+                }
                 Setting::Theme => {
                     if app.ui.theme_mode() != ui_defaults.theme_mode() {
                         app.run_or_alert("view.theme", json!({"mode": ui_defaults.theme_mode()}));

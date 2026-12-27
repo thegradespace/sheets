@@ -105,6 +105,8 @@ pub(crate) struct QuadrantPaint<'a> {
     pub(crate) tokens: &'a Tokens,
     /// The row to tint, when "Highlight the active cell's row" is on.
     pub(crate) active_row: Option<u32>,
+    /// Cells to mark: a CSV file's dates that don't fit, in row order.
+    pub(crate) marked: &'a [CellRef],
 }
 
 /// Paint a worksheet quadrant, including backgrounds, borders, and text.
@@ -123,10 +125,24 @@ pub(crate) fn paint_quadrant(mut quadrant: QuadrantPaint<'_>) {
     let outside = outside_text_cells(&mut quadrant, &merges);
     // Over the fills and under the text and borders.
     paint_active_row(&quadrant, None);
+    paint_marked(&quadrant);
     paint_cells(&mut quadrant, &looks, &outside, &merges);
     paint_borders(&mut quadrant, &looks, &merges);
     paint_sparklines(&quadrant, range);
     paint_filter_buttons(&quadrant, range);
+}
+
+/// Tints and outlines the marked cells that still hold text (one typed over needs no mark).
+fn paint_marked(q: &QuadrantPaint<'_>) {
+    let from = q.marked.partition_point(|c| c.row < q.rows.0);
+    for c in q.marked.iter().skip(from).take_while(|c| c.row <= q.rows.1) {
+        if c.col < q.cols.0 || c.col > q.cols.1 || !matches!(q.sheet.value(*c), Value::Text(_)) {
+            continue;
+        }
+        let rect = q.geo.cell_rect(q.sheet, *c);
+        q.painter.rect_filled(rect, 0.0, Color32::from_rgb(0xFF, 0xEF, 0xC7));
+        q.painter.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.0, Color32::from_rgb(0xB4, 0x6A, 0x00)), egui::StrokeKind::Inside);
+    }
 }
 
 fn visible_merges(q: &QuadrantPaint<'_>, range: RangeRef) -> Vec<RangeRef> {

@@ -45,6 +45,12 @@ pub enum Shortcut {
     QuickAnalysis,
 }
 
+/// Ctrl+Shift+4: two decimals with the region's currency.
+fn currency_code() -> &'static str {
+    let region = gridcraft_engine::core::region::active();
+    if region.tag == "en-US" { "$#,##0.00_);($#,##0.00)" } else { region.currency_format }
+}
+
 fn run(id: &'static str) -> Shortcut {
     Shortcut::Run(id, json!({}))
 }
@@ -151,7 +157,7 @@ fn lookup_number_formats(ctx: LookupContext) -> Option<Shortcut> {
         Num1 if ctrl && s => number_format("#,##0.00"),
         Num2 if ctrl && s => number_format("h:mm AM/PM"),
         Num3 if ctrl && s => number_format("d-mmm-yy"),
-        Num4 if ctrl && s => number_format("$#,##0.00_);($#,##0.00)"),
+        Num4 if ctrl && s => Shortcut::Run("home.numberFormat", json!({"code": currency_code()})),
         Num5 if ctrl && s => number_format("0%"),
         Num6 if ctrl && s => number_format("0.00E+00"),
         Num7 if ctrl && s => borders("outside"),

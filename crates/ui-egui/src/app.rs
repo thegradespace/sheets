@@ -39,6 +39,7 @@ impl SheetApp {
             backstage: None,
             message: None,
             toast: None,
+            system_region: None,
             notice: None,
             services,
             printing: Default::default(),
@@ -235,6 +236,7 @@ impl SheetApp {
         } else {
             ribbon::show(self, ui);
             crate::file_watch::bar(self, ui);
+            crate::csv_bar::bar(self, ui);
             widgets::notice_bar(self, ui);
             // Python mode edits only in the formula bar: it shows while a Python edit is open,
             // also when the preference hides it.

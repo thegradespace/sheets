@@ -14,7 +14,7 @@ pub struct PrintSettings {
     /// Paper size name (`Letter`, `A4`, `Legal`…; see [`crate::paper`]). Empty means no paper is
     /// stated, so the printer's or locale's paper applies: a reader may leave it so for a file
     /// that states none (none does yet). Print layout falls back to Letter and XLSX writes no
-    /// `paperSize`. New sheets default to Letter.
+    /// `paperSize`. New sheets take the region's paper: Letter in the United States, else A4.
     pub paper: String,
     /// Margins in inches: left, right, top, bottom, header, footer.
     pub margins: [f32; 6],
@@ -171,7 +171,7 @@ impl Default for PrintSettings {
     fn default() -> Self {
         PrintSettings {
             orientation: Orientation::Portrait,
-            paper: "Letter".into(),
+            paper: gridcraft_core::region::default_region().paper().into(),
             margins: [0.7, 0.7, 0.75, 0.75, 0.3, 0.3],
             print_area: None,
             title_rows: None,

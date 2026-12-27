@@ -309,6 +309,14 @@ fn read_protection(p: &El) -> Protection {
     Protection { locked: p.flag("locked", true), hidden: p.flag("hidden", false) }
 }
 
+/// A file's own format code. `m/d/yyyy` spelt out is an American date on every computer, unlike
+/// built-in format 14 of the same spelling, which shows as each computer's short date; Excel's
+/// spelling that says so (`m/d/yyyy;@`) keeps them apart outside the United States.
+fn custom_format(code: &str) -> NumFmt {
+    let spelt_out = matches!(code, "m/d/yyyy" | "m/d/yyyy h:mm") && gridcraft_core::region::active().tag != "en-US";
+    if spelt_out { NumFmt::new(&format!("{code};@")) } else { NumFmt::new(code) }
+}
+
 /// A number format by id. Custom formats are built once and shared (`NumFmt` is an `Arc`), so
 /// many cell formats naming one long code don't each copy it.
 fn num_fmt_code(id: u32, custom: &HashMap<u32, NumFmt>) -> NumFmt {
@@ -383,7 +391,7 @@ pub fn read_styles(root: &El, checkboxes: &[bool], minor_font: &str) -> StylesIn
             d.kids("dxf").filter_map(|x| x.child("numFmt")).filter(|n| n.attr("formatCode").is_none()).filter_map(|n| n.attr_u32("numFmtId")),
         );
     }
-    let shared_fmts: HashMap<u32, NumFmt> = fmts.iter().filter(|(id, _)| used.contains(id)).map(|(&id, code)| (id, NumFmt::new(code))).collect();
+    let shared_fmts: HashMap<u32, NumFmt> = fmts.iter().filter(|(id, _)| used.contains(id)).map(|(&id, code)| (id, custom_format(code))).collect();
     // The scheme link only means something on a font in the body face; elsewhere it stays as a new font has it.
     let body_font = |e: &El| {
         let mut f = read_font(e, &palette);
@@ -466,7 +474,7 @@ fn read_dxf<'a>(x: &'a El, palette: &[u32], fmts: &HashMap<u32, NumFmt>, inline_
 /// An inline Excel 2010 `x14:dxf` differential format, resolving `numFmtId` against `cx.num_fmts`.
 pub fn read_x14_dxf(x: &El, palette: &[u32], fmts: &HashMap<u32, String>) -> Style {
     let shared: HashMap<u32, NumFmt> =
-        x.child("numFmt").and_then(|n| n.attr_u32("numFmtId")).and_then(|id| fmts.get(&id).map(|c| (id, NumFmt::new(c)))).into_iter().collect();
+        x.child("numFmt").and_then(|n| n.attr_u32("numFmtId")).and_then(|id| fmts.get(&id).map(|c| (id, custom_format(c)))).into_iter().collect();
     let mut inline_fmts = HashMap::new();
     read_dxf(x, palette, &shared, &mut inline_fmts)
 }

@@ -2,9 +2,12 @@
 //!
 //! Recognises numbers with thousands separators, percentages, currency, scientific notation,
 //! fractions (`1 1/2`), dates (`3/4/2026`, `2026-03-04`, `4-Mar-2026`, `Mar 4, 2026`), times
-//! (`10:30`, `10:30:15 PM`) and date-times. Locale: en-US.
+//! (`10:30`, `10:30:15 PM`) and date-times. The order of day and month and the currency are those
+//! of [`region::active`], en-US unless the app or the workbook says otherwise. The format a typed
+//! date gets is always Excel's canonical short date `m/d/yyyy`, which shows as the region writes it.
 
 use crate::date::{DateSystem, MONTHS, serial_from_ymd, time_fraction};
+use crate::region::{self, DateOrder};
 use crate::value::{CellError, Value};
 
 /// A parsed entry: its value and the number format Excel would apply automatically.
@@ -69,7 +72,7 @@ pub fn number_stored_as_text(s: &str) -> Option<f64> {
     let t = s.trim();
     // The same parentheses typed entry reads, accounting forms included: `$(5)`, `(5)%`.
     match parenthesized(t) {
-        Some(inner) if inner.strip_prefix('$').map_or(inner.as_str(), str::trim_start).starts_with(['-', '+', '(']) => None,
+        Some(inner) if after_currency(&inner).starts_with(['-', '+', '(']) => None,
         Some(inner) => parse_plain(&inner).map(|(n, _)| -n),
         None => parse_plain(t).map(|(n, _)| n),
     }
@@ -79,7 +82,7 @@ fn parse_numeric(t: &str, sys: DateSystem) -> Option<(f64, Option<&'static str>)
     // Parenthesised negatives: (100) = -100, and the accounting forms `$(100)` and `(5)%`.
     if let Some(inner) = parenthesized(t) {
         // Excel reads no sign and no nested parentheses inside: `(-5)`, `($-5)`, `((5))`.
-        if inner.strip_prefix('$').map_or(inner.as_str(), str::trim_start).starts_with(['-', '+', '(']) {
+        if after_currency(&inner).starts_with(['-', '+', '(']) {
             return None;
         }
         let r = parse_plain(&inner).or_else(|| parse_fraction(&inner).map(|n| (n, Some("# ?/?"))));
@@ -104,12 +107,26 @@ fn parse_unparenthesised(t: &str, sys: DateSystem) -> Option<(f64, Option<&'stat
     None
 }
 
-/// The number inside accounting parentheses, as plain text: `(5)` gives `5`. A dollar sign may
+/// The currency sign `t` starts with (its formats with it) and the rest.
+fn strip_currency(t: &str) -> Option<((&'static str, &'static str, &'static str), &str)> {
+    // Digits, letters and signs start nearly everything: no currency does.
+    if t.as_bytes().first().is_none_or(|b| b.is_ascii_alphanumeric() || matches!(b, b'(' | b'.' | b'-' | b'+')) {
+        return None;
+    }
+    region::active().currencies().find_map(|c| t.strip_prefix(c.0).map(|rest| (c, rest)))
+}
+
+/// `t` without a leading currency sign.
+fn after_currency(t: &str) -> &str {
+    strip_currency(t).map_or(t, |(_, rest)| rest.trim_start())
+}
+
+/// The number inside accounting parentheses, as plain text: `(5)` gives `5`. A currency sign may
 /// stand before them (`$(5)` reads as `($5)`) and a percent sign after them (`(5)%` reads as
 /// `(5%)`), with spaces around either. The caller reads only a plain number or a fraction from it.
 fn parenthesized(t: &str) -> Option<String> {
-    let (currency, rest) = match t.strip_prefix('$') {
-        Some(r) => ("$", r.trim_start()),
+    let (currency, rest) = match strip_currency(t) {
+        Some(((sign, ..), r)) => (sign, r.trim_start()),
         None => ("", t),
     };
     let rest = rest.strip_prefix('(')?;
@@ -124,7 +141,7 @@ fn parenthesized(t: &str) -> Option<String> {
 fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
     let mut s = t;
     let mut neg = false;
-    let mut currency = false;
+    let mut currency = None;
     let mut percent = false;
     if let Some(r) = s.strip_prefix('-') {
         neg = true;
@@ -132,8 +149,8 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
     } else if let Some(r) = s.strip_prefix('+') {
         s = r.trim_start();
     }
-    if let Some(r) = s.strip_prefix('$') {
-        currency = true;
+    if let Some((sign, r)) = strip_currency(s) {
+        currency = Some(sign);
         s = r.trim_start();
         if !neg && let Some(r2) = s.strip_prefix('-') {
             neg = true;
@@ -145,7 +162,7 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
         s = r.trim_end();
     }
     // Excel reads `$5` and `5%` but not `$5%`.
-    if s.is_empty() || currency && percent {
+    if s.is_empty() || currency.is_some() && percent {
         return None;
     }
     let has_sep = s.contains(',');
@@ -184,8 +201,8 @@ fn parse_plain(t: &str) -> Option<(f64, Option<&'static str>)> {
     if neg {
         n = -n;
     }
-    let fmt = if currency {
-        Some(if digits.contains('.') { "\"$\"#,##0.00" } else { "\"$\"#,##0" })
+    let fmt = if let Some((_, decimals, whole)) = currency {
+        Some(if digits.contains('.') { decimals } else { whole })
     } else if percent {
         Some(if digits.contains('.') { "0.00%" } else { "0%" })
     } else if sci {
@@ -288,6 +305,7 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
         }
         s.parse::<i64>().ok()
     };
+    let day_first = region::active().date_order == DateOrder::Dmy;
     // ISO yyyy-mm-dd or yyyy/mm/dd
     let seps: &[char] = &['/', '-', '.'];
     let parts: Vec<&str> = t.split(seps).collect();
@@ -299,6 +317,7 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
             return valid_ymd(sys, y, m, d).map(|s| (s, "yyyy-mm-dd"));
         }
         if let (Some(m), Some(d), Some(y)) = (num(a), num(b), num(c)) {
+            let (m, d) = if day_first { (d, m) } else { (m, d) };
             let y = if c.len() <= 2 { if y < 30 { 2000 + y } else { 1900 + y } } else { y };
             return valid_ymd(sys, y, m, d).map(|s| (s, "m/d/yyyy"));
         }
@@ -314,8 +333,9 @@ fn parse_date(t: &str, sys: DateSystem) -> Option<(f64, &'static str)> {
         // the current year. We accept d-mmm / mmm-d only with month names, and m/d → current year.
         if let (Some(m), Some(d)) = (num(a), num(b)) {
             let y = current_year();
-            if (1..=12).contains(&m) && (1..=31).contains(&d) {
-                return valid_ymd(sys, y, m, d).map(|s| (s, "d-mmm"));
+            let (month, day) = if day_first { (d, m) } else { (m, d) };
+            if (1..=12).contains(&month) && (1..=31).contains(&day) {
+                return valid_ymd(sys, y, month, day).map(|s| (s, "d-mmm"));
             }
             // m/yyyy
             if (1..=12).contains(&m) && b.len() == 4 {
@@ -406,6 +426,35 @@ mod tests {
 
     fn p(s: &str) -> Parsed {
         parse_input(s, DateSystem::D1900)
+    }
+
+    #[test]
+    fn a_uk_workbook_reads_the_day_first_and_pounds() {
+        let gb = region::find("en-GB").unwrap();
+        region::with(gb, || {
+            // 3 April 2026.
+            assert_eq!(p("03/04/2026"), Parsed { value: Value::Number(46115.0), format: Some("m/d/yyyy") });
+            assert_eq!(p("3.4.26").value, Value::Number(46115.0));
+            assert_eq!(p("25/12/2026").value, Value::Number(46381.0));
+            assert_eq!(p("12/25/2026").value, Value::text("12/25/2026"));
+            assert_eq!(p("3/4").value, parse_input(&format!("3 April {}", current_year()), DateSystem::D1900).value);
+            assert_eq!(p("03/04/2026 18:00").value, Value::Number(46115.75));
+            assert_eq!(p("2026-04-03").value, Value::Number(46115.0));
+            assert_eq!(p("£1,234.50"), Parsed { value: Value::Number(1234.5), format: Some("\"£\"#,##0.00") });
+            assert_eq!(p("-£5"), Parsed { value: Value::Number(-5.0), format: Some("\"£\"#,##0") });
+            assert_eq!(p("£(5)").value, Value::Number(-5.0));
+            assert_eq!(p("(£5)").value, Value::Number(-5.0));
+            assert_eq!(p("(£-5)").value, Value::text("(£-5)"));
+            assert_eq!(p("€9.99").format, Some("\"€\"#,##0.00"));
+            assert_eq!(p("$3").format, Some("\"$\"#,##0"));
+            assert_eq!(p("£5%").value, Value::text("£5%"));
+            assert_eq!(p("07700 900123").value, Value::text("07700 900123"));
+            assert_eq!(number_stored_as_text("£3"), Some(3.0));
+        });
+        // Outside it the United States' reading stands.
+        assert_eq!(p("03/04/2026").value, Value::Number(46085.0));
+        assert_eq!(p("£5").value, Value::text("£5"));
+        region::with(region::find("en-NG").unwrap(), || assert_eq!(p("₦2,500").format, Some("\"₦\"#,##0")));
     }
 
     /// #2163: digits too many for a finite number don't make one (∞/∞ was NaN).

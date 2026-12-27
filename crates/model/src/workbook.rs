@@ -204,6 +204,27 @@ pub struct DocProps {
     pub description: String,
 }
 
+/// How a CSV file's dates and money were read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CsvReading {
+    /// The order of day and month the dates were read in (the first column of dates decides).
+    pub order: gridcraft_core::region::DateOrder,
+    /// A date as the file writes it, and what it was read as. One that reads both ways when there
+    /// is one.
+    pub example: Option<(String, f64)>,
+    /// Cells on the first sheet whose dates don't fit the order, kept as text: the first
+    /// [`CsvReading::MAX_MISFITS`].
+    pub misfits: Vec<gridcraft_core::CellRef>,
+    /// How many there are in all.
+    pub misfit_count: usize,
+    /// The sign of the amounts of money, when the file writes one (`£`).
+    pub currency: Option<String>,
+}
+
+impl CsvReading {
+    pub const MAX_MISFITS: usize = 10_000;
+}
+
 /// One phonetic (furigana) run of a string item (`<rPh>`): the reading `text` and the range of the
 /// base text it annotates.
 ///
@@ -328,11 +349,14 @@ pub struct Workbook {
     /// `preserved` are relative to. Saving into another folder rewrites them from there. Not in JSON.
     #[serde(skip)]
     pub source_dir: Option<std::path::PathBuf>,
-    /// The region whose formats this workbook is typed and shown in (Options › Region). A runtime
-    /// setting of the application, not of the file: it is not saved, and the engine session sets
-    /// it on every document it holds. en-US until then.
-    #[serde(skip, default = "gridcraft_core::region::default_region")]
-    pub region: &'static gridcraft_core::Region,
+    /// The region this workbook was set to (Options › Region › This workbook), kept in the file by
+    /// the engine (`cmd::region`). `None`: it follows the app's, see [`Workbook::region`].
+    #[serde(skip)]
+    pub own_region: Option<&'static gridcraft_core::Region>,
+    /// How the CSV file this workbook was just opened from was read, for the bar that says so.
+    /// The engine takes it out on opening. Not in JSON.
+    #[serde(skip)]
+    pub csv_reading: Option<CsvReading>,
     /// The file this workbook reports as its own, which is what `CELL("filename")` returns.
     /// `None` = no file yet, which Excel reports as an empty string until the workbook has been
     /// saved once. Deliberately separate from `source_dir`: that one names the folder relative
@@ -643,9 +667,14 @@ impl Workbook {
             text_defaults: TextDefaults::default(),
             preserved: None,
             source_dir: None,
-            region: gridcraft_core::region::default_region(),
+            own_region: None,
+            csv_reading: None,
             source_path: None,
         }
+    }
+    /// The region whose dates and money this workbook is typed and shown in.
+    pub fn region(&self) -> &'static gridcraft_core::Region {
+        self.own_region.unwrap_or_else(gridcraft_core::region::default_region)
     }
     pub fn sheet(&self, i: usize) -> Option<&Sheet> {
         self.sheets.get(i).map(|s| s.as_ref())

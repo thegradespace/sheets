@@ -45,6 +45,7 @@ mod xml;
 mod tests;
 
 use gridcraft_core::DateSystem;
+use gridcraft_core::region::DateOrder;
 use gridcraft_model::Workbook;
 
 pub use crypto::{DecryptError, check_encryption, decrypt};
@@ -234,11 +235,38 @@ pub struct CsvOptions {
     /// Refuse (with [`IoError::TooLarge`], while reading) a file whose used range, from its first to
     /// its last non-empty cell, would pass this many cells; `None` for no limit.
     pub max_used_cells: Option<u64>,
+    /// How a column of `03/04/2026` dates is read.
+    pub dates: CsvDates,
+    /// Keep digits that are codes, not amounts, as text: account and phone numbers with a leading
+    /// zero, bank sort codes (`20-10-05`), and numbers of more than 15 digits, which a number
+    /// can't hold.
+    pub keep_codes: bool,
+}
+
+/// How the numeric dates of a CSV file are read when a column doesn't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CsvDates {
+    /// Month first, with a warning; a column holding both orders keeps its dates as text.
+    #[default]
+    Infer,
+    /// This order, unless every date of a column that shows its order shows the other one. Dates
+    /// that don't fit stay text and are listed in the workbook's `csv_reading`.
+    Prefer(DateOrder),
+    /// This order, whatever the columns show (someone chose it).
+    Force(DateOrder),
 }
 
 impl Default for CsvOptions {
     fn default() -> Self {
-        CsvOptions { delimiter: b',', quote: b'"', date_system: DateSystem::D1900, parse_values: true, max_used_cells: None }
+        CsvOptions {
+            delimiter: b',',
+            quote: b'"',
+            date_system: DateSystem::D1900,
+            parse_values: true,
+            max_used_cells: None,
+            dates: CsvDates::Infer,
+            keep_codes: false,
+        }
     }
 }
 

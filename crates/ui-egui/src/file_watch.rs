@@ -121,7 +121,8 @@ pub(crate) fn bar(app: &mut SheetApp, ui: &mut Ui) {
         FileState::ReadOnly => &["Save a copy"],
     };
     let labels: Vec<String> = actions.iter().map(|a| app.ui.language.tr(a).to_string()).collect();
-    let pressed = strip(ui, state, &title, &text, &labels).and_then(|at| actions.get(at).copied());
+    let (good, icon) = if state == FileState::Recovered { (true, Icon::History) } else { (false, Icon::Warning) };
+    let pressed = strip(ui, "file_state", good, icon, &title, &text, &labels).and_then(|at| actions.get(at).copied());
     // The cell being edited is part of the workbook, as for File › Save.
     if pressed.is_some() && !app.commit_edit(0, 0, false, false) {
         return;
@@ -137,15 +138,14 @@ pub(crate) fn bar(app: &mut SheetApp, ui: &mut Ui) {
 }
 
 /// Draws the bar: a rounded strip with what happened at its start and the buttons at its end, the
-/// safe one last and filled. Work brought back is good news, so it takes the accent rather than
-/// the warning colours. Returns the button pressed.
-fn strip(ui: &mut Ui, state: FileState, title: &str, text: &str, actions: &[String]) -> Option<usize> {
+/// safe one last and filled. `good` news (work brought back) takes the accent rather than the
+/// warning colours. `name` tells one bar from another. Returns the button pressed.
+pub(crate) fn strip(ui: &mut Ui, name: &'static str, good: bool, icon: Icon, title: &str, text: &str, actions: &[String]) -> Option<usize> {
     let t = Tokens::get(ui.ctx());
-    let (fill, line, icon) =
-        if state == FileState::Recovered { (t.menu_bg, t.accent, Icon::History) } else { (t.notice_warn_bg, t.notice_warn_border, Icon::Warning) };
+    let (fill, line) = if good { (t.menu_bg, t.accent) } else { (t.notice_warn_bg, t.notice_warn_border) };
     let mut pressed = None;
     let outer = egui::Frame::NONE.fill(t.window).inner_margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 6 });
-    egui::Panel::top("file_state_bar").show_separator_line(false).frame(outer).show(ui, |ui| {
+    egui::Panel::top(egui::Id::unique((name, "bar"))).show_separator_line(false).frame(outer).show(ui, |ui| {
         let frame = egui::Frame::NONE
             .fill(fill)
             .stroke(Stroke::new(1.0, line))
@@ -155,7 +155,7 @@ fn strip(ui: &mut Ui, state: FileState, title: &str, text: &str, actions: &[Stri
             let room = ui.available_width();
             // The buttons take what they took in the last pass; the words wrap in the rest. The
             // first pass gives them ample room, so no label is measured cut short.
-            let id = ui.scope_id().with(("file_state_buttons", actions));
+            let id = ui.scope_id().with((name, actions));
             let kept = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(id));
             let buttons = kept.unwrap_or(vec2((room * 0.7).max(120.0), 28.0));
             let mut job = egui::text::LayoutJob::default();
@@ -173,8 +173,9 @@ fn strip(ui: &mut Ui, state: FileState, title: &str, text: &str, actions: &[Stri
             label.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, said.clone()));
             ui.painter().galley(at, words, Color32::PLACEHOLDER);
             let place = egui::Rect::from_min_max(pos2(rect.right() - buttons.x, rect.center().y - buttons.y / 2.0), rect.max);
-            let mut end = ui.new_child(UiBuilder::new().max_rect(place).layout(Layout::left_to_right(Align::Center)).id_salt("file_state_actions"));
+            let mut end = ui.new_child(UiBuilder::new().max_rect(place).layout(Layout::left_to_right(Align::Center)).id_salt((name, "actions")));
             end.spacing_mut().item_spacing.x = 8.0;
+            end.spacing_mut().button_padding.x = 10.0;
             for (i, action) in actions.iter().enumerate() {
                 let shown = if i + 1 == actions.len() {
                     look::primary(&mut end, true, action.as_str())

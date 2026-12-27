@@ -204,7 +204,9 @@ MAP = {
     "alignTop": P("align-top"), "alignMiddle": P("align-center-vertical"), "alignBottom": P("align-bottom"),
     "alignLeft": P("text-align-left"), "alignCenter": P("text-align-center"), "alignRight": P("text-align-right"),
     "orientation": P("angle"), "indentDec": P("text-outdent"), "indentInc": P("text-indent"), "wrap": D("lines with a return arrow"),
-    "merge": P("arrows-in-line-horizontal"), "currency": P("currency-dollar"), "percent": P("percent"), "comma": D("a comma"),
+    "merge": P("arrows-in-line-horizontal"), "currency": P("currency-dollar"),
+    "currencyPound": P("currency-gbp"), "currencyEuro": P("currency-eur"), "currencyNaira": P("currency-ngn"),
+    "percent": P("percent"), "comma": D("a comma"),
     "decimalMore": D("arrow left over .00"), "decimalFewer": D("arrow right over .00"),
     # Styles, cells, editing
     "condFormat": P("chart-bar-horizontal"), "formatTable": P("rows"), "cellStyles": P("swatches"),

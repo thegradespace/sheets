@@ -144,10 +144,23 @@ fn log_dir() -> Option<std::path::PathBuf> {
     app_dirs::log_dir()
 }
 
+/// The computer's region: on a Mac the one in System Settings, which is not the language's (a Mac
+/// in American English can be in the UK).
+fn system_region() -> &'static gridcraft_engine::core::Region {
+    #[cfg(target_os = "macos")]
+    let tag = Some(objc2_foundation::NSLocale::currentLocale().localeIdentifier().to_string());
+    #[cfg(not(target_os = "macos"))]
+    let tag = gridcraft_ui_egui::i18n::system_locale();
+    gridcraft_engine::core::region::for_system(tag.as_deref().unwrap_or_default())
+}
+
 fn load_prefs(app: &mut SheetApp) {
     if !prefs_enabled() {
         return;
     }
+    app.system_region = Some(system_region());
+    // Again once the saved choice is read, below.
+    app.apply_region();
     // First run (or a ui.json without a usable language): follow the desktop's language.
     app.ui.language = gridcraft_ui_egui::i18n::Language::system();
     // ...and its light or dark appearance (#239), until a theme is chosen and saved in ui.json.
@@ -160,6 +173,7 @@ fn load_prefs(app: &mut SheetApp) {
         let language = saved.unwrap_or(app.ui.language);
         app.ui = ui.at_startup();
         app.ui.language = language;
+        app.apply_region();
     }
     if let Ok(b) = std::fs::read(dir.join("prefs.json"))
         && let Ok(p) = serde_json::from_slice(&b)

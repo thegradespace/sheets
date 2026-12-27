@@ -59,6 +59,8 @@ fmv-macos-events = "=0.1.0"
 # apple_events.rs brings the app forward for a Dock quit's question. Already in Cargo.lock (muda,
 # winit); pinned exactly to the same versions.
 objc2 = "=0.6.5"
+# The Mac's own region (System Settings › Language & Region), read in main.rs. Already in Cargo.lock.
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSLocale", "NSString"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
 
 # tests/mac_menu_appkit.rs: reads AppKit's menu bar back. Already in Cargo.lock (muda, winit);

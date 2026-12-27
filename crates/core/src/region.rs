@@ -627,9 +627,65 @@ static ZH_TW: Region = Region {
     currency_format_int: "\"NT$\"#,##0",
 };
 
-static ALL: [&Region; 20] = [
-    &EN_US, &EN_GB, &EN_IN, &EN_CH, &ES_ES, &DE_DE, &DE_CH, &FR_FR, &FR_CH, &IT_IT, &IT_CH, &NL_NL, &PT_BR, &PT_PT, &RU_RU, &CS_CZ, &JA_JP, &KO_KR,
-    &ZH_CN, &ZH_TW,
+static EN_IE: Region = Region {
+    tag: "en-IE",
+    name: "English (Ireland)",
+    lcid: 0x1809,
+    currency: "€",
+    currency_format: "\"€\"#,##0.00",
+    currency_format_int: "\"€\"#,##0",
+    short_date: "dd/mm/yyyy",
+    datetime: "dd/mm/yyyy hh:mm",
+    short_time: "hh:mm",
+    long_time: "hh:mm:ss",
+    ..EN_GB
+};
+
+static EN_AU: Region = Region {
+    tag: "en-AU",
+    name: "English (Australia)",
+    lcid: 0x0C09,
+    currency: "$",
+    currency_format: "\"$\"#,##0.00",
+    currency_format_int: "\"$\"#,##0",
+    short_date: "dd/mm/yyyy",
+    datetime: "dd/mm/yyyy hh:mm",
+    short_time: "h:mm AM/PM",
+    long_time: "h:mm:ss AM/PM",
+    ..EN_GB
+};
+
+static EN_NZ: Region = Region {
+    tag: "en-NZ",
+    name: "English (New Zealand)",
+    lcid: 0x1409,
+    currency: "$",
+    currency_format: "\"$\"#,##0.00",
+    currency_format_int: "\"$\"#,##0",
+    short_date: "dd/mm/yyyy",
+    datetime: "dd/mm/yyyy hh:mm",
+    short_time: "h:mm AM/PM",
+    long_time: "h:mm:ss AM/PM",
+    ..EN_GB
+};
+
+static EN_NG: Region = Region {
+    tag: "en-NG",
+    name: "English (Nigeria)",
+    lcid: 0x1000,
+    currency: "₦",
+    currency_format: "\"₦\"#,##0.00",
+    currency_format_int: "\"₦\"#,##0",
+    short_date: "dd/mm/yyyy",
+    datetime: "dd/mm/yyyy hh:mm",
+    short_time: "hh:mm",
+    long_time: "hh:mm:ss",
+    ..EN_GB
+};
+
+static ALL: [&Region; 24] = [
+    &EN_US, &EN_GB, &EN_IE, &EN_AU, &EN_NZ, &EN_NG, &EN_IN, &EN_CH, &ES_ES, &DE_DE, &DE_CH, &FR_FR, &FR_CH, &IT_IT, &IT_CH, &NL_NL, &PT_BR, &PT_PT,
+    &RU_RU, &CS_CZ, &JA_JP, &KO_KR, &ZH_CN, &ZH_TW,
 ];
 
 /// Every region, English (United States) first.
@@ -637,9 +693,58 @@ pub fn all() -> &'static [&'static Region] {
     &ALL
 }
 
-/// The default region, English (United States).
+/// The regions the app offers (Options › Region): those that write numbers as `1,234.50`, which
+/// is what typed numbers, formulas and CSV files are read as. The others in [`all`] need a comma
+/// decimal or the Indian grouping throughout, and are not offered until typing reads them.
+pub fn offered() -> &'static [&'static Region] {
+    static OFFERED: [&Region; 6] = [&EN_GB, &EN_IE, &EN_US, &EN_AU, &EN_NZ, &EN_NG];
+    &OFFERED
+}
+
+/// The region the app uses for a system tag (`en-GB`, `en_NG`, `pl_GB`): the country decides,
+/// whatever the language. Anywhere not offered keeps the United States' formats for now.
+pub fn for_system(tag: &str) -> &'static Region {
+    let base = tag.split(['.', '@']).next().unwrap_or("");
+    let country = base.split(['-', '_']).skip(1).find(|p| p.len() == 2).unwrap_or("");
+    let r = lookup(&format!("en-{country}"));
+    if offered().iter().any(|o| std::ptr::eq(*o, r)) { r } else { &EN_US }
+}
+
+thread_local! {
+    /// The app's own region: English (United States) until the app sets it.
+    static DEFAULT: std::cell::Cell<&'static Region> = const { std::cell::Cell::new(&EN_US) };
+    /// The region typed text is read in while [`with`] runs.
+    static ACTIVE: std::cell::Cell<Option<&'static Region>> = const { std::cell::Cell::new(None) };
+}
+
+/// The region a workbook follows when it names none: the app's setting, which is English (United
+/// States) until [`set_default_region`] (the command line tool never sets it).
 pub fn default_region() -> &'static Region {
-    &EN_US
+    DEFAULT.with(std::cell::Cell::get)
+}
+
+/// Sets the app's region on this thread, the one its session runs on (so tests, which share the
+/// process, don't change each other's).
+pub fn set_default_region(region: &'static Region) {
+    DEFAULT.with(|d| d.set(region));
+}
+
+/// The region typed text is read in now: the one [`with`] set, else [`default_region`].
+pub fn active() -> &'static Region {
+    ACTIVE.with(std::cell::Cell::get).unwrap_or_else(default_region)
+}
+
+/// Runs `f` with typed text read in `region`, and puts back what was there before (also when `f`
+/// panics).
+pub fn with<R>(region: &'static Region, f: impl FnOnce() -> R) -> R {
+    struct Back(Option<&'static Region>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ACTIVE.with(|a| a.set(self.0));
+        }
+    }
+    let _back = Back(ACTIVE.with(|a| a.replace(Some(region))));
+    f()
 }
 
 /// The region with exactly this tag (`pt-BR`; case and `_` don't matter).
@@ -678,7 +783,8 @@ pub fn lookup(tag: &str) -> &'static Region {
     }
     let tag = match lang.as_str() {
         "en" => match country.as_str() {
-            "GB" | "AU" | "NZ" | "IE" => "en-GB",
+            // English as these places write it: the day first, as in the UK.
+            "GB" | "ZA" | "KE" | "GH" | "MT" | "GG" | "JE" | "IM" | "GI" => "en-GB",
             "IN" => "en-IN",
             "CH" | "LI" => "en-CH",
             _ => "en-US",
@@ -724,6 +830,48 @@ impl Region {
     /// both `'` and `’`.
     pub fn is_group(&self, c: char) -> bool {
         c == self.group || (is_space_like(self.group) && is_space_like(c)) || (is_apostrophe_like(self.group) && is_apostrophe_like(c))
+    }
+
+    /// The Accounting number format with this region's currency, as Excel writes it there: the
+    /// minus sign outside the United States, parentheses in it.
+    pub fn accounting_format(&self) -> &'static str {
+        match (self.currency, self.tag) {
+            ("£", _) => "_-\"£\"* #,##0.00_-;-\"£\"* #,##0.00_-;_-\"£\"* \"-\"??_-;_-@_-",
+            ("€", _) => "_-\"€\"* #,##0.00_-;-\"€\"* #,##0.00_-;_-\"€\"* \"-\"??_-;_-@_-",
+            ("₦", _) => "_-\"₦\"* #,##0.00_-;-\"₦\"* #,##0.00_-;_-\"₦\"* \"-\"??_-;_-@_-",
+            ("$", "en-AU" | "en-NZ") => "_-\"$\"* #,##0.00_-;-\"$\"* #,##0.00_-;_-\"$\"* \"-\"??_-;_-@_-",
+            _ => "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)",
+        }
+    }
+
+    /// The paper a new sheet takes.
+    pub fn paper(&self) -> &'static str {
+        if self.tag == "en-US" { "Letter" } else { "A4" }
+    }
+
+    /// A stored format code as this region shows it. Excel's short date (format 14), short date
+    /// and time (22), long date and long time are the system's, whatever the file spells; every
+    /// other code is shown as written.
+    pub fn shown_format<'a>(&self, code: &'a str) -> &'a str {
+        if self.tag == "en-US" {
+            return code;
+        }
+        match code {
+            "m/d/yyyy" => self.short_date,
+            "m/d/yyyy h:mm" => self.datetime,
+            c if c.starts_with("[$-F800]") => self.long_date,
+            c if c.starts_with("[$-F400]") => self.long_time,
+            c => c,
+        }
+    }
+
+    /// The currency symbols typed money may carry here, the region's own first, each with its
+    /// format and its format for a whole amount. Outside the United States pounds, euros and
+    /// dollars are read everywhere, each keeping its own sign.
+    pub fn currencies(&self) -> impl Iterator<Item = (&'static str, &'static str, &'static str)> + use<> {
+        let own = (self.currency, self.currency_format, self.currency_format_int);
+        let more = if self.tag == "en-US" { [None; 3] } else { [Some(&EN_GB), Some(&EN_IE), Some(&EN_US)] };
+        std::iter::once(own).chain(more.into_iter().flatten().map(|r| (r.currency, r.currency_format, r.currency_format_int)))
     }
 
     /// True when the currency symbol comes before the number.
@@ -792,6 +940,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_country_decides_the_apps_region() {
+        for (tag, want) in [
+            ("en_GB", "en-GB"),
+            ("pl_GB", "en-GB"),
+            ("en-GB@rg=gbzzzz", "en-GB"),
+            ("en_NG", "en-NG"),
+            ("ga-IE", "en-IE"),
+            ("en_US", "en-US"),
+            ("de_DE", "en-US"),
+            ("en-IN", "en-US"),
+            ("en", "en-US"),
+            ("", "en-US"),
+            ("zh-Hans_GB", "en-GB"),
+        ] {
+            assert_eq!(for_system(tag).tag, want, "{tag}");
+        }
+        assert_eq!(default_region().paper(), "Letter");
+    }
+
+    #[test]
     fn lookup_accepts_system_and_browser_tags() {
         let cases = [
             ("pt-BR", "pt-BR"),
@@ -811,7 +979,7 @@ mod tests {
             ("en-CH", "en-CH"),
             ("nl_NL.UTF-8", "nl-NL"),
             ("nl", "nl-NL"),
-            ("en-AU", "en-GB"),
+            ("en-AU", "en-AU"),
             ("en_GB.UTF-8", "en-GB"),
             ("en-IN", "en-IN"),
             ("en-CA", "en-US"),

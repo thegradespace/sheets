@@ -22,7 +22,7 @@ pub struct HfContext {
 pub fn hf_date_time(wb: &Workbook) -> (String, String) {
     let now = gridcraft_core::date::serial_in_system(wb.date_system, gridcraft_calc::now_serial());
     let date = crate::display::format(&Value::Number(now.floor()), "m/d/yyyy", wb).text;
-    let time = crate::display::format(&Value::Number(now), "h:mm AM/PM", wb).text;
+    let time = crate::display::format(&Value::Number(now), wb.region().short_time, wb).text;
     (date, time)
 }
 

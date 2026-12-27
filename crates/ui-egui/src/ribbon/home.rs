@@ -13,6 +13,7 @@ const ACCOUNTING_SYMBOLS: &[(&str, &str)] = &[
     ("$ English (United States)", "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)"),
     ("£ English (United Kingdom)", "_-[$£-809]* #,##0.00_-;-[$£-809]* #,##0.00_-;_-[$£-809]* \"-\"??_-;_-@_-"),
     ("€ Euro", "_-[$€-x-euro2] * #,##0.00_-;-[$€-x-euro2] * #,##0.00_-;_-[$€-x-euro2] * \"-\"??_-;_-@_-"),
+    ("₦ English (Nigeria)", "_-[$₦-1000]* #,##0.00_-;-[$₦-1000]* #,##0.00_-;_-[$₦-1000]* \"-\"??_-;_-@_-"),
     ("¥ Japanese", "_-[$¥-411]* #,##0_-;-[$¥-411]* #,##0_-;_-[$¥-411]* \"-\"_-;_-@_-"),
     ("¥ Chinese (PRC)", "_-[$¥-804]* #,##0.00_-;-[$¥-804]* #,##0.00_-;_-[$¥-804]* \"-\"??_-;_-@_-"),
     ("₹ English (India)", "_-[$₹-4009]* #,##0.00_-;-[$₹-4009]* #,##0.00_-;_-[$₹-4009]* \"-\"??_-;_-@_-"),
@@ -22,6 +23,27 @@ const ACCOUNTING_SYMBOLS: &[(&str, &str)] = &[
     ("R$ Portuguese (Brazil)", "_-[$R$-416]* #,##0.00_-;-[$R$-416]* #,##0.00_-;_-[$R$-416]* \"-\"??_-;_-@_-"),
     ("₽ Russian", "_-[$₽-419]* #,##0.00_-;-[$₽-419]* #,##0.00_-;_-[$₽-419]* \"-\"??_-;_-@_-"),
 ];
+
+/// The region of the workbook shown: its currency is the one the button applies.
+fn region(app: &SheetApp) -> &'static gridcraft_engine::core::Region {
+    app.session.active().map_or_else(gridcraft_engine::core::region::default_region, |d| d.wb.region())
+}
+
+fn currency_icon(app: &SheetApp) -> Icon {
+    match region(app).currency {
+        "£" => Icon::CurrencyPound,
+        "€" => Icon::CurrencyEuro,
+        "₦" => Icon::CurrencyNaira,
+        _ => Icon::Currency,
+    }
+}
+
+/// The dropdown's symbols, the region's own first.
+fn accounting_symbols(app: &SheetApp) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    let own = region(app).currency;
+    let is_own = move |(label, _): &&(&str, &str)| label.split(' ').next() == Some(own);
+    ACCOUNTING_SYMBOLS.iter().filter(is_own).chain(ACCOUNTING_SYMBOLS.iter().filter(move |x| !is_own(x)))
+}
 
 /// Draws the Home tab: clipboard/paste menu, font, alignment, number, style, cell and editing commands with keytips.
 pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
@@ -328,13 +350,13 @@ pub(super) fn home(app: &mut SheetApp, ui: &mut Ui) {
     ui.vertical(|ui| {
         number_combo(app, ui, &st);
         ui.horizontal(|ui| {
-            let (c, ca) = split_button(ui, Icon::Currency, None, "Accounting Number Format");
+            let (c, ca) = split_button(ui, currency_icon(app), None, "Accounting Number Format");
             control_keytip(app, ui, &ca, "home.accounting");
             if c {
                 act(app, "home.accounting", json!({}));
             }
             egui::Popup::menu(&ca).show(|ui| {
-                let mut items: Vec<_> = ACCOUNTING_SYMBOLS.iter().map(|(label, code)| (*label, "home.numberFormat", json!({"code": code}))).collect();
+                let mut items: Vec<_> = accounting_symbols(app).map(|(label, code)| (*label, "home.numberFormat", json!({"code": code}))).collect();
                 items.push(("-", "", json!(null)));
                 items.push(("More Accounting Formats…", "dialog:formatCells", json!({"tab": "Number"})));
                 menu_items(app, ui, &items);

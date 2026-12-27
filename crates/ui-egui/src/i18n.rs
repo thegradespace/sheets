@@ -56,6 +56,12 @@ pub enum Language {
     Ro,
 }
 
+/// The system's locale tag (`en-GB`), best effort.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
 impl Language {
     pub const ALL: [Self; 19] = [
         Self::En,

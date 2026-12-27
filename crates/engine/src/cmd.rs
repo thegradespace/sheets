@@ -19,6 +19,7 @@ pub mod pivot;
 pub mod print;
 pub mod python;
 pub mod quick_analysis;
+pub mod region;
 pub mod review;
 pub mod sheet;
 pub mod slicer;
@@ -164,6 +165,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
     SPECS.get_or_init(|| {
         let mut v = Vec::new();
         v.extend(file::specs());
+        v.extend(region::specs());
         v.extend(edit::specs());
         v.extend(format::specs());
         v.extend(sheet::specs());

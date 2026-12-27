@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use gridcraft_core::date::{days_in_month_in, serial_from_ymd};
 use gridcraft_core::parse::{Parsed, parse_input};
+use gridcraft_core::region::DateOrder;
 use gridcraft_core::{CellRef, DateSystem, MAX_COLS, MAX_ROWS, Value, col_to_letters};
-use gridcraft_model::{Cell, NumFmt, Sheet, StyleId, Workbook};
+use gridcraft_model::{Cell, CsvReading, NumFmt, Sheet, StyleId, Workbook};
 
-use crate::{CsvOptions, IoError, ReadReport};
+use crate::{CsvDates, CsvOptions, IoError, ReadReport};
 
 /// The largest CSV or tab-separated file written (bytes).
 pub const MAX_CSV_BYTES: usize = 512 << 20;
@@ -103,6 +104,18 @@ enum DateRule {
 }
 
 impl DateRule {
+    /// The rule for a column's evidence under `dates`.
+    fn choose(e: &DateEvidence, dates: CsvDates) -> Self {
+        let seen = Self::of(e.day_first, e.month_first, e.ambiguous);
+        let order = match dates {
+            CsvDates::Infer => return seen,
+            CsvDates::Prefer(_) if matches!(seen, Self::DayFirst | Self::MonthFirst | Self::NoDates) => return seen,
+            CsvDates::Force(_) if seen == Self::NoDates => return seen,
+            CsvDates::Prefer(o) | CsvDates::Force(o) => o,
+        };
+        if order == DateOrder::Dmy { Self::DayFirst } else { Self::MonthFirst }
+    }
+
     fn of(day_first: usize, month_first: usize, ambiguous: usize) -> Self {
         match (day_first > 0, month_first > 0, ambiguous > 0) {
             (true, true, _) => Self::Conflict,
@@ -123,6 +136,16 @@ struct DateEvidence {
     day_first_example: Option<String>,
     month_first_example: Option<String>,
     ambiguous_example: Option<String>,
+    /// Digits with a leading zero (`07700900123`): the column holds codes, not amounts.
+    leading_zeros: bool,
+    /// `20-45-67`, written like a date but none: the column holds sort codes.
+    sort_codes: bool,
+}
+
+/// A column as the file's text describes it.
+struct Column {
+    rule: DateRule,
+    seen: DateEvidence,
 }
 
 /// A numeric `d/m/y` or `d-m-y` field, with the serial it has read each way and its time of day.
@@ -229,34 +252,54 @@ fn valid_date(sys: DateSystem, year: i64, month: i64, day: i64) -> Option<f64> {
     serial_from_ymd(sys, i64::from(year), i64::from(month), day)
 }
 
-/// The first records of the file, bounded by rows and bytes, for date-order inference.
-fn sample_records(text: &str, delim: char, quote: char) -> Vec<Vec<String>> {
-    let mut cut = text.len().min(DATE_SAMPLE_BYTES);
+/// Hands `on_record` the first records of the file, bounded by rows and bytes.
+fn sample_records(text: &str, delim: char, quote: char, max_rows: usize, max_bytes: usize, mut on_record: impl FnMut(&[String])) {
+    let mut cut = text.len().min(max_bytes);
     while !text.is_char_boundary(cut) {
         cut -= 1;
     }
     let truncated = cut < text.len();
     let sample = text.get(..cut).unwrap_or_default();
-    let mut rows = Vec::new();
+    let mut rows = 0;
+    // One record behind, so that the last can be left out.
+    let mut last: Option<Vec<String>> = None;
     parse_records(sample, delim, quote, |record| {
-        rows.push(record);
-        rows.len() < DATE_SAMPLE_ROWS
+        if let Some(before) = last.replace(record) {
+            on_record(&before);
+        }
+        rows += 1;
+        rows < max_rows
     });
     // A cut through the last record leaves a partial field; it says nothing reliable.
-    if truncated {
-        rows.pop();
+    if !truncated && let Some(record) = last {
+        on_record(&record);
     }
-    rows
 }
 
-/// The date rule for each column, from the sample.
-fn infer_date_rules(rows: &[Vec<String>], sys: DateSystem) -> Vec<(DateRule, DateEvidence)> {
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0).min(MAX_COLS as usize);
-    let mut columns = vec![DateEvidence::default(); width];
-    for row in rows {
-        for (col, field) in row.iter().enumerate() {
+/// What each column's dates and codes look like.
+fn describe_columns(text: &str, delim: char, quote: char, opts: &CsvOptions) -> Vec<Column> {
+    let mut columns: Vec<DateEvidence> = Vec::new();
+    // The order someone is told about is read from the whole file; a guess from its first rows.
+    let (rows, bytes) = if opts.dates == CsvDates::Infer { (DATE_SAMPLE_ROWS, DATE_SAMPLE_BYTES) } else { (usize::MAX, usize::MAX) };
+    let mut first = true;
+    sample_records(text, delim, quote, rows, bytes, |row| {
+        for (col, field) in row.iter().enumerate().take(MAX_COLS as usize) {
+            if columns.len() <= col {
+                columns.resize_with(col + 1, DateEvidence::default);
+            }
             let Some(column) = columns.get_mut(col) else { continue };
-            let Some(date) = numeric_date(field, sys) else { continue };
+            if first && field.to_ascii_lowercase().replace(['-', '_', ' '], "").contains("sortcode") {
+                column.sort_codes = true;
+            }
+            // Neither a date nor a code starts any other way.
+            if !field.trim_start().as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                continue;
+            }
+            column.leading_zeros |= has_leading_zero(field.trim());
+            let Some(date) = numeric_date(field, opts.date_system) else {
+                column.sort_codes |= is_sort_code(field.trim());
+                continue;
+            };
             let example = || field.trim().chars().take(40).collect::<String>();
             match (date.day_first.is_some(), date.month_first.is_some()) {
                 (true, true) => {
@@ -274,14 +317,48 @@ fn infer_date_rules(rows: &[Vec<String>], sys: DateSystem) -> Vec<(DateRule, Dat
                 (false, false) => {}
             }
         }
+        first = false;
+    });
+    columns
+        .into_iter()
+        .map(|seen| {
+            // A column of sort codes has no dates, though some of them read as one.
+            let rule = if opts.keep_codes && seen.sort_codes { DateRule::NoDates } else { DateRule::choose(&seen, opts.dates) };
+            Column { rule, seen }
+        })
+        .collect()
+}
+
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Three digits or more starting with a zero that a number would lose (`07700900123`, `00123`).
+/// `00` and `08` are how hours and months are padded, and stay numbers.
+fn has_leading_zero(s: &str) -> bool {
+    s.len() >= 3 && s.starts_with('0') && all_digits(s)
+}
+
+/// `20-45-67`: a UK bank's sort code.
+fn is_sort_code(s: &str) -> bool {
+    s.len() == 8 && s.split('-').count() == 3 && s.split('-').all(|p| p.len() == 2 && all_digits(p))
+}
+
+/// Whether a field is a code to keep as it is written, in a column like this.
+fn is_code(field: &str, column: Option<&Column>) -> bool {
+    let t = field.trim();
+    if !t.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return false;
     }
-    columns.into_iter().map(|c| (DateRule::of(c.day_first, c.month_first, c.ambiguous), c)).collect()
+    let seen = column.map(|c| &c.seen);
+    (all_digits(t) && (t.len() > 15 || has_leading_zero(t) || seen.is_some_and(|s| s.leading_zeros && t.len() >= 3)))
+        || (is_sort_code(t) && seen.is_some_and(|s| s.sort_codes))
 }
 
 /// Warns when the sample could not choose a date order: an all-ambiguous column keeps the
 /// month-first reading, and a column with both kinds keeps its dates as text.
-fn date_warnings(columns: &[(DateRule, DateEvidence)], report: &mut ReadReport) {
-    for (col, (rule, evidence)) in columns.iter().enumerate() {
+fn date_warnings(columns: &[Column], report: &mut ReadReport) {
+    for (col, Column { rule, seen: evidence }) in columns.iter().enumerate() {
         match rule {
             DateRule::Ambiguous => report.warn(format!(
                 "column {}: every date is ambiguous, so it was read month first ({})",
@@ -305,6 +382,30 @@ fn read_field(field: &str, sys: DateSystem, rule: DateRule) -> Parsed {
         Some(date) if rule != DateRule::NoDates => date.read(field, rule),
         _ => parse_input(field, sys),
     }
+}
+
+/// What to say about the columns' dates (nothing when the file has none); the misfits and the
+/// currency are found as the fields are read.
+fn reading(columns: &[Column], opts: &CsvOptions) -> Option<CsvReading> {
+    let asked = match opts.dates {
+        CsvDates::Infer => return None,
+        CsvDates::Prefer(o) | CsvDates::Force(o) => o,
+    };
+    let dated = |c: &&Column| matches!(c.rule, DateRule::DayFirst | DateRule::MonthFirst);
+    let Some(column) = columns.iter().find(dated) else {
+        return Some(CsvReading { order: asked, example: None, misfits: vec![], misfit_count: 0, currency: None });
+    };
+    let (order, own) = if column.rule == DateRule::DayFirst {
+        (DateOrder::Dmy, &column.seen.day_first_example)
+    } else {
+        (DateOrder::Mdy, &column.seen.month_first_example)
+    };
+    let example = column.seen.ambiguous_example.as_ref().or(own.as_ref()).and_then(|text| {
+        let date = numeric_date(text, opts.date_system)?;
+        let serial = if order == DateOrder::Dmy { date.day_first } else { date.month_first }?;
+        Some((split_time(text.trim(), opts.date_system).0.to_string(), serial))
+    });
+    Some(CsvReading { order, example, misfits: vec![], misfit_count: 0, currency: None })
 }
 
 pub fn read_csv(bytes: &[u8], opts: &CsvOptions) -> Result<Workbook, IoError> {
@@ -341,9 +442,12 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
         }
     };
     let (delim, quote) = stand_ins(body, delim, quote)?;
-    let date_columns = if opts.parse_values { infer_date_rules(&sample_records(body, delim, quote), opts.date_system) } else { vec![] };
+    let columns = if opts.parse_values { describe_columns(body, delim, quote, opts) } else { vec![] };
+    let mut reading = if opts.parse_values { reading(&columns, opts) } else { None };
     let mut report = ReadReport::default();
-    date_warnings(&date_columns, &mut report);
+    if opts.dates == CsvDates::Infer {
+        date_warnings(&columns, &mut report);
+    }
     let mut sheet = Sheet::new("Sheet1");
     let mut styles = std::mem::take(&mut wb.styles);
     let mut fmt_cache: Vec<(&'static str, StyleId)> = vec![];
@@ -367,8 +471,27 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
             let (r0, c0, c1) = used.map_or((row, col as u32, col as u32), |(r0, c0, _, c1)| (r0, c0.min(col as u32), c1.max(col as u32)));
             used = Some((r0, c0, row, c1));
             let cell = if opts.parse_values {
-                let rule = date_columns.get(col).map_or(DateRule::NoDates, |(rule, _)| *rule);
-                let p = read_field(&f, opts.date_system, rule);
+                let column = columns.get(col);
+                let rule = column.map_or(DateRule::NoDates, |c| c.rule);
+                let p = if opts.keep_codes && is_code(&f, column) {
+                    Parsed { value: Value::text(f.as_str()), format: None }
+                } else {
+                    read_field(&f, opts.date_system, rule)
+                };
+                if let Some(r) = &mut reading {
+                    match (&p.value, p.format) {
+                        (Value::Text(_), _) if rule != DateRule::NoDates && numeric_date(&f, opts.date_system).is_some() => {
+                            r.misfit_count += 1;
+                            if r.misfits.len() < CsvReading::MAX_MISFITS {
+                                r.misfits.push(pos);
+                            }
+                        }
+                        (_, Some(code)) if r.currency.is_none() => {
+                            r.currency = code.strip_prefix('"').and_then(|c| c.split('"').next()).map(str::to_string);
+                        }
+                        _ => {}
+                    }
+                }
                 let style = match p.format {
                     Some(code) => match fmt_cache.iter().find(|(c, _)| *c == code) {
                         Some((_, id)) => *id,
@@ -401,6 +524,8 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
     }
     wb.styles = styles;
     wb.sheets = vec![Arc::new(sheet)];
+    // Nothing to say about a file with no dates to read either way and no money.
+    wb.csv_reading = reading.filter(|r| r.example.is_some() || r.misfit_count > 0);
     Ok((wb, report))
 }
 

@@ -98,6 +98,7 @@ mod state;
 pub use clock::{monotonic_ms, now_ms};
 pub use services::{Chrome, Inbox, Services};
 pub use state::{NoticeKind, OpenWindow, SaveAnswer, SheetView};
+mod csv_bar;
 pub mod desktop_theme;
 
 fn parse_resize_direction(value: &str) -> Option<egui::ResizeDirection> {
@@ -154,6 +155,9 @@ pub struct UiState {
     /// rather than failing the whole `UiState`.
     #[serde(deserialize_with = "i18n::lenient")]
     pub language: i18n::Language,
+    /// Dates, money and paper (Options › Region): a region's tag (`en-GB`), or `None` to follow
+    /// the computer's own setting. Applied by [`SheetApp::apply_region`].
+    pub region: Option<String>,
     /// Interface size in percent on top of the desktop's scale (100 = Auto), applied as egui's
     /// zoom factor so the ribbon, menus, dialogs and grid grow together. Kept within
     /// [`INTERFACE_SCALE_MIN`]..=[`INTERFACE_SCALE_MAX`]; a malformed saved value reads as 100.
@@ -195,6 +199,7 @@ impl Default for UiState {
             keytip_invoke: None,
             keytip_invoke_next: None,
             language: i18n::Language::En,
+            region: None,
             interface_scale: 100,
             assistant: assistant::AssistantPrefs::default(),
         }
@@ -269,6 +274,9 @@ pub struct SheetApp {
     pub backstage: Option<backstage::Backstage>,
     pub message: Option<(String, String)>,
     pub toast: Option<(String, f64)>,
+    /// The computer's own region, as the desktop app reads it at start. `None` (tests, the web) is
+    /// the United States.
+    pub system_region: Option<&'static gridcraft_engine::core::Region>,
     /// Dismissible info bar under the ribbon (open-time notices).
     pub notice: Option<Notice>,
     pub services: Services,

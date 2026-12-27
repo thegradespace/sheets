@@ -38,9 +38,9 @@ pub fn number_format(code: &str) -> NumberFormat {
     parsed(code)
 }
 
-/// Formats a value with a format code.
+/// Formats a value with a format code, the system dates as the workbook's region writes them.
 pub fn format(v: &Value, code: &str, wb: &Workbook) -> Formatted {
-    format_value(v, &parsed(code), wb.date_system)
+    format_value(v, &parsed(wb.region().shown_format(code)), wb.date_system)
 }
 
 /// Whether typing `t` back into a General cell would not give the text `t` again (it would parse
@@ -72,6 +72,10 @@ fn text_needs_quote_prefix(t: &str, sys: gridcraft_core::date::DateSystem) -> bo
 /// `dddd, mmmm d`), an ISO `yyyy-mm-dd` (with `hh:mm:ss` for a time of day; just `hh:mm:ss`
 /// for a time alone) is used instead, and if even that would not read back, the serial.
 pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
+    gridcraft_core::region::with(wb.region(), || edit_text_here(wb, sheet, c))
+}
+
+fn edit_text_here(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     let raw = sheet.input_text(c);
     let Some(cell) = sheet.cell(c) else { return raw };
     if let Value::Text(t) = &cell.value
@@ -140,7 +144,7 @@ pub fn cell_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
 /// integer below 1e16 exactly). Excel writes the cell display.
 pub fn value_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     let style = wb.styles.get(sheet.style_id(c));
-    with_fill_space(format_value_full(&sheet.value(c), &parsed(style.num_fmt.as_str()), wb.date_system))
+    with_fill_space(format_value_full(&sheet.value(c), &parsed(wb.region().shown_format(style.num_fmt.as_str())), wb.date_system))
 }
 
 /// A cell's value through its number format, General at the 11-character cell width.

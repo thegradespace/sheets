@@ -45,6 +45,9 @@ duotone, MIT, adapted; our own drawings on the same 256 grid). Licence: `LICENSE
 | `continue` | `skip-forward` | Phosphor Icons (MIT), adapted |
 | `copy` | `copy` | Phosphor Icons (MIT), adapted |
 | `currency` | `currency-dollar` | Phosphor Icons (MIT), adapted |
+| `currencyEuro` | `currency-eur` | Phosphor Icons (MIT), adapted |
+| `currencyNaira` | `currency-ngn` | Phosphor Icons (MIT), adapted |
+| `currencyPound` | `currency-gbp` | Phosphor Icons (MIT), adapted |
 | `cut` | `scissors` | Phosphor Icons (MIT), adapted |
 | `decimalFewer` | drawn (arrow right over .00) | Gradespace Ltd, original |
 | `decimalMore` | drawn (arrow left over .00) | Gradespace Ltd, original |

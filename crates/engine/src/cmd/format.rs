@@ -212,13 +212,16 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-const ACCOUNTING: &str = "_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)";
+use gridcraft_core::region;
+
 const COMMA: &str = "_(* #,##0.00_);_(* \\(#,##0.00\\);_(* \"-\"??_);_(@_)";
 
 /// Accounting Number Format with the currency symbol to use (Excel's own button takes the system
 /// currency; `symbol` is how the control channel picks another one, e.g. `"L"` for lempiras).
 fn accounting(s: &mut Session, p: &Json) -> Result<Json> {
-    let symbol = str_param(p, "symbol").unwrap_or("$");
+    let Some(symbol) = str_param(p, "symbol") else {
+        return set_fmt(s, p, region::active().accounting_format());
+    };
     // The symbol goes into a quoted literal: a quote or a backslash would end it, and a control
     // character would reach the format's text as-is.
     if symbol.contains(['"', '\\']) || symbol.chars().any(char::is_control) {
@@ -720,8 +723,8 @@ pub fn format_code_for(name: &str) -> &str {
     match name {
         "General" => "General",
         "Number" => "0.00",
-        "Currency" => "\"$\"#,##0.00",
-        "Accounting" => ACCOUNTING,
+        "Currency" => region::active().currency_format,
+        "Accounting" => region::active().accounting_format(),
         "Short Date" => "m/d/yyyy",
         "Long Date" => "[$-F800]dddd, mmmm dd, yyyy",
         "Time" => "[$-F400]h:mm:ss AM/PM",
@@ -758,7 +761,7 @@ fn set_fmt(s: &mut Session, p: &Json, code: &str) -> Result<Json> {
 /// font. A width set with Column Width (or by dragging) stays, even when it equals the default. Hidden
 /// columns, text, General numbers (they round to fit), shrink-to-fit and merged cells don't widen,
 /// and columns never narrow.
-fn widen_for_numbers(s: &mut Session, p: &Json) -> Result<Json> {
+pub(super) fn widen_for_numbers(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = target_sheet(s, p)?;
     let ranges = target_ranges(s, p)?;
     let measure = s.text_width.clone();
@@ -937,7 +940,7 @@ mod tests {
 
     #[test]
     fn the_default_symbol_reproduces_the_accounting_format() {
-        assert_eq!(accounting_format("$"), ACCOUNTING);
+        assert_eq!(accounting_format("$"), region::active().accounting_format());
     }
 
     #[test]

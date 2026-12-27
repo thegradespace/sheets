@@ -245,6 +245,8 @@ pub struct DocState {
     pub(crate) recovered: Option<recovery::Recovered>,
     /// Opened with a password: no readable copy of it is kept (see [`recovery`]).
     pub(crate) was_encrypted: bool,
+    /// The CSV file it was opened from, while the bar about its dates waits for an answer.
+    pub csv: Option<cmd::region::CsvOpened>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -393,6 +395,7 @@ impl DocState {
             #[cfg(not(target_arch = "wasm32"))]
             recovered: None,
             was_encrypted: false,
+            csv: None,
         }
     }
     /// A new workbook nothing has been done to, which an opened one takes the place of.
@@ -807,7 +810,9 @@ impl Session {
         let marked = doc_uid.zip(start).map(|(uid, (_, len))| (uid, len));
         self.marks.extend(marked);
         self.depth = self.depth.saturating_add(1);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (spec.run)(self, &params)));
+        // Dates and money are typed and read as the workbook's region writes them.
+        let region = self.active().map_or_else(gridcraft_core::region::default_region, |d| d.wb.region());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gridcraft_core::region::with(region, || (spec.run)(self, &params))));
         self.depth = self.depth.saturating_sub(1);
         if marked.is_some() {
             self.marks.pop();

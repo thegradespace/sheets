@@ -47,6 +47,11 @@ fn new_workbook(s: &mut Session, p: &Json) -> Result<Json> {
 }
 
 fn open(s: &mut Session, p: &Json) -> Result<Json> {
+    // Another file is not in the region of the workbook in front.
+    gridcraft_core::region::with(gridcraft_core::region::default_region(), || open_file(s, p))
+}
+
+fn open_file(s: &mut Session, p: &Json) -> Result<Json> {
     // Looked at before the file is read, so a write in between shows as a change.
     #[cfg(not(target_arch = "wasm32"))]
     let disk = str_param(p, "path").and_then(|path| crate::file_guard::file_stamp(std::path::Path::new(path)));
@@ -105,6 +110,9 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
     // workbook decrypted with its password, so Save never replaces the encrypted original with
     // an unprotected copy.
     let path = str_param(p, "path").filter(|_| !imported && !encrypted && !read_only).map(str::to_string);
+    let content_kind = (crate::io::FileKind::from_path(&name).is_none() && gridcraft_xlsx::sniff(&bytes) == gridcraft_xlsx::Format::Xlsx)
+        .then_some(crate::io::FileKind::Xlsx);
+    let csv = super::region::opened(&mut wb, &name, bytes);
     // Replace an untouched blank Book1 like Excel does.
     if s.documents().len() == 1 && s.active().is_some_and(DocState::is_untouched_blank) {
         s.close_document(0);
@@ -119,10 +127,18 @@ fn open(s: &mut Session, p: &Json) -> Result<Json> {
     if read_only {
         doc.read_only_source = str_param(p, "path").map(str::to_string);
     }
-    if crate::io::FileKind::from_path(&name).is_none() && gridcraft_xlsx::sniff(&bytes) == gridcraft_xlsx::Format::Xlsx {
-        doc.content_kind = Some(crate::io::FileKind::Xlsx);
-    }
+    doc.content_kind = content_kind;
+    doc.csv = csv;
     let i = s.add_document(doc);
+    // Dates and money show as they are, not as ####, when the bar speaks of them. The file has no
+    // widths to keep, and opening it changes nothing in it.
+    if s.active().is_some_and(|d| d.csv.is_some())
+        && let Some(used) = s.active().and_then(|d| d.wb.sheet(0)).and_then(gridcraft_model::Sheet::used_range)
+    {
+        super::format::widen_for_numbers(s, &json!({"range": used.a1()}))?;
+        let d = s.doc_mut()?;
+        d.saved = d.wb.clone();
+    }
     // The decrypted-workbook notice is for the info bar, not a message box.
     let shown: Vec<&str> = warnings.iter().map(String::as_str).filter(|w| *w != crate::io::DECRYPTED_NOTICE).collect();
     if !shown.is_empty() {
@@ -184,6 +200,7 @@ fn save(s: &mut Session, p: &Json) -> Result<Json> {
     // Only a field the user was not told about yet raises the notice: a known path is no proof,
     // since a Distinct Count added after an earlier save is still unreported.
     let d = s.doc_mut()?;
+    d.csv = None;
     let distinct_notice = kind == Some(crate::io::FileKind::Xlsx) && distinct.iter().any(|f| !d.distinct_disclosed.contains(f));
     if kind == Some(crate::io::FileKind::Xlsx) {
         d.distinct_disclosed = distinct;
