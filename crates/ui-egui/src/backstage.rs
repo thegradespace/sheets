@@ -20,13 +20,14 @@ use crate::i18n::Language;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Tokens};
 
+mod help;
 mod home;
 mod options;
 mod print;
 mod rail;
 
+use options::options;
 pub use options::{OptionsPage, OptionsState};
-use options::{options, platform};
 use print::print;
 
 /// Width of the navigation column.
@@ -45,11 +46,12 @@ pub enum Page {
     Print,
     Export,
     Options,
-    Account,
+    /// Help, privacy, licences and what's new; it took the place of Account.
+    Help,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [Page::Home, Page::New, Page::Open, Page::Info, Page::SaveAs, Page::Print, Page::Export, Page::Options, Page::Account];
+    pub const ALL: [Page; 9] = [Page::Home, Page::New, Page::Open, Page::Info, Page::SaveAs, Page::Print, Page::Export, Page::Options, Page::Help];
 
     /// The id `ui.backstage` and `ui.dialog {"name": "backstage", "page": …}` take.
     pub fn id(self) -> &'static str {
@@ -62,12 +64,13 @@ impl Page {
             Page::Print => "print",
             Page::Export => "export",
             Page::Options => "options",
-            Page::Account => "account",
+            Page::Help => "help",
         }
     }
 
     pub fn parse(id: &str) -> Option<Page> {
-        let id = id.trim();
+        // `account` is what upstream calls this place in the File menu.
+        let id = if id.trim().eq_ignore_ascii_case("account") { "help" } else { id.trim() };
         Page::ALL.into_iter().find(|p| p.id().eq_ignore_ascii_case(id))
     }
 
@@ -82,7 +85,7 @@ impl Page {
             Page::Print => "Print",
             Page::Export => "Export",
             Page::Options => "Options",
-            Page::Account => "Account",
+            Page::Help => "Help and privacy",
         }
     }
 
@@ -220,9 +223,9 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                 out.close = true;
             }
         }
-        // Bottom up: Account sits just above Options, as in Excel.
+        // Bottom up: Help and privacy sits just above Options, as in Excel.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            for page in [Page::Options, Page::Account] {
+            for page in [Page::Options, Page::Help] {
                 if rail::item(ui, Some(page.icon()), lang.tr(page.label()), bs.page == page).clicked() {
                     out.page = Some(page);
                 }
@@ -252,7 +255,7 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
                     Page::Print => print(app, ui, &mut bs, &mut out),
                     Page::Export => export(app, ui, &mut out),
                     Page::Options => {}
-                    Page::Account => account(app, ui),
+                    Page::Help => help::show(app, ui),
                 }
             });
         });
@@ -505,6 +508,9 @@ fn open_page(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &mut Outc
         }
     }
     ui.add_space(22.0);
+    if crate::file_watch::copies(app, ui) {
+        out.close = true;
+    }
     recent_list(app, ui, bs, out, usize::MAX);
 }
 
@@ -716,35 +722,6 @@ pub fn export_as(app: &mut SheetApp, fmt: &str) -> bool {
 }
 
 /// Excel's File › Account: product information and the About window.
-fn account(app: &mut SheetApp, ui: &mut Ui) {
-    let t = Tokens::get(ui.ctx());
-    let lang = app.ui.language;
-    section(ui, lang, "Product Information");
-    ui.label(RichText::new(crate::channel::name()).font(theme::ui_bold(16.0)).color(t.text));
-    ui.add_space(8.0);
-    egui::Grid::new("backstage_account").num_columns(2).spacing(vec2(18.0, 8.0)).show(ui, |ui| {
-        for (label, value) in
-            [("Version", crate::channel::version().to_string()), ("Platform", platform()), ("Licence", env!("CARGO_PKG_LICENSE").to_string())]
-        {
-            ui.label(RichText::new(lang.tr(label)).color(t.text_dim));
-            ui.label(value);
-            ui.end_row();
-        }
-    });
-    ui.add_space(18.0);
-    ui.horizontal(|ui| {
-        if square_button(ui, Icon::Info, lang.tr("About GridCraft")).clicked() {
-            app.open_dialog("about", json!({}));
-        }
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.add_space(14.0);
-            ui.label(RichText::new(lang.tr("About GridCraft")).font(theme::ui_bold(13.5)).color(t.text));
-            dim(ui, lang.tr("Version, contributors and the AI models that helped"));
-        });
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

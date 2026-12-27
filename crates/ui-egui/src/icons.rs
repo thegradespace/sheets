@@ -175,6 +175,11 @@ pub enum Icon {
     NewFile,
     OpenFolder,
     Info,
+    /// Something is wrong with the workbook's file.
+    Warning,
+    Help,
+    /// Work brought back after a crash.
+    History,
     /// The Assistant: a robot.
     Assistant,
     /// File › Account: a person.
@@ -495,6 +500,9 @@ pub fn svg_name(icon: Icon) -> Option<&'static str> {
         Icon::NewFile => "gs.newFile",
         Icon::OpenFolder => "gs.openFolder",
         Icon::Info => "gs.info",
+        Icon::Warning => "gs.warning",
+        Icon::Help => "gs.help",
+        Icon::History => "gs.history",
         Icon::Assistant => "gs.assistant",
         Icon::Account => "gs.account",
         Icon::Print => "gs.print",
@@ -1081,7 +1089,7 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, c: Color32, pal: &Palette) {
             g.circle(10.5, 7.5, 0.8, Some(c), None);
             g.line(&[(5.0, 10.8), (11.0, 10.8)], c, 1.3);
         }
-        Icon::Info | Icon::Account => {
+        Icon::Info | Icon::Account | Icon::Warning | Icon::Help | Icon::History => {
             g.circle(8.0, 8.0, 6.5, None, Some(c));
             g.line(&[(8.0, 7.0), (8.0, 11.8)], c, 1.3);
             g.circle(8.0, 4.8, 0.8, Some(c), None);
@@ -1363,6 +1371,9 @@ mod svg_tests {
         Icon::NewFile,
         Icon::OpenFolder,
         Icon::Info,
+        Icon::Warning,
+        Icon::Help,
+        Icon::History,
         Icon::Assistant,
         Icon::Account,
         Icon::Print,

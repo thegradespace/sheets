@@ -8,9 +8,14 @@
 //! `--backstage page` opens File on that page (`options/formulas` opens an Options page); each `--recent path` adds a recent workbook (the
 //! first given is the newest).
 //!
+//! `--protect dir` holds the open file as the app does, `--outside path` then has another program
+//! write it, `--recovery dir` opens what a crashed run left of `--in`, and each `--click label`
+//! presses that button at the end.
+//!
 //! `--refedit key=range` collapses the open dialog to its reference box `key`, then selects
 //! `range` on the grid, as a person picking a range for that box does.
 
+use egui_kittest::kittest::Queryable as _;
 use gridcraft_engine::Session;
 use gridcraft_ui_egui::SheetApp;
 use serde_json::json;
@@ -33,6 +38,10 @@ fn main() {
     let mut refedit: Option<String> = None;
     let mut backstage: Option<String> = None;
     let mut recent: Vec<String> = vec![];
+    let mut protect: Option<String> = None;
+    let mut recovery: Option<String> = None;
+    let mut outside: Option<String> = None;
+    let mut clicks: Vec<String> = vec![];
     let mut out = "snapshot.png".to_string();
     let mut i = 0;
     while i < args.len() {
@@ -75,6 +84,22 @@ fn main() {
                 i += 1;
                 tab = args.get(i).cloned();
             }
+            "--protect" => {
+                i += 1;
+                protect = args.get(i).cloned();
+            }
+            "--recovery" => {
+                i += 1;
+                recovery = args.get(i).cloned();
+            }
+            "--outside" => {
+                i += 1;
+                outside = args.get(i).cloned();
+            }
+            "--click" => {
+                i += 1;
+                clicks.extend(args.get(i).cloned());
+            }
             "--dark" => dark = true,
             "--pane" => {
                 i += 1;
@@ -113,12 +138,23 @@ fn main() {
     // the workbook's fonts are drawn in their own faces, not a substitute.
     let _ = gridcraft_ui_egui::fonts::catalog();
     let mut session = Session::new();
+    if let Some(dir) = &protect {
+        session.enable_file_protection(std::path::Path::new(dir)).expect("protect");
+    }
+    // What a crashed run leaves, then the run that finds it.
+    if let Some(dir) = &recovery {
+        crashed_run(dir, input.as_deref());
+        session.enable_recovery(std::path::Path::new(dir)).expect("recovery");
+    }
     if let Some(p) = &input {
         session.execute("file.open", json!({"path": p})).expect("open");
     } else if let Some(s) = &sample {
         session.execute("file.new", json!({"sample": s})).expect("sample");
     } else {
         session.new_workbook();
+    }
+    if recovery.is_some() {
+        session.reopen_after_crash(false);
     }
     for c in &cmds {
         let (id, p) = c.split_once('=').map(|(a, b)| (a.to_string(), serde_json::from_str(b).unwrap_or(json!({})))).unwrap_or((c.clone(), json!({})));
@@ -193,6 +229,15 @@ fn main() {
     // The workbook's installed fonts bind once the font scan is done; frames past the first few
     // apply them, so the snapshot shows them as the app does.
     harness.run_steps(14);
+    // Another program writes the open workbook's file, and a second passes.
+    if let Some(path) = &outside {
+        write_outside(path);
+        harness.run_steps(8);
+    }
+    for label in &clicks {
+        harness.query_all_by_label(label).last().unwrap_or_else(|| panic!("no {label}")).click();
+        harness.run_steps(10);
+    }
     if let Some((key, range)) = refedit.as_deref().and_then(|r| r.split_once('=')) {
         let app = harness.state_mut();
         if let Some(mut d) = app.dialog.take() {
@@ -223,4 +268,29 @@ fn main() {
     let img = harness.render().expect("render");
     img.save(&out).expect("save png");
     eprintln!("wrote {out} ({}x{})", img.width(), img.height());
+}
+
+/// What a run that crashed with `input` open leaves in `dir`.
+fn crashed_run(dir: &str, input: Option<&str>) {
+    let mut gone = Session::new();
+    gone.enable_recovery(std::path::Path::new(dir)).expect("recovery");
+    match input {
+        Some(p) => {
+            gone.execute("file.open", json!({"path": p})).expect("open");
+        }
+        None => {
+            gone.new_workbook();
+        }
+    }
+    gone.execute("cell.set", json!({"cell": "B2", "input": "Kept"})).expect("edit");
+    gone.flush_recovery();
+    gone.end_recovery();
+}
+
+/// Another program writes the file at `path`; returns once the app has had time to notice.
+fn write_outside(path: &str) {
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("/usr/bin/chflags").arg("nouchg").arg(path).status().expect("chflags");
+    std::fs::write(path, "someone else's").expect("write");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
 }

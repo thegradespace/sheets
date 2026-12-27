@@ -2,7 +2,18 @@ use super::{Json, Notice, NoticeKind, OpenWindow, SheetApp, clean_error, json};
 
 impl SheetApp {
     pub fn open_path(&mut self, path: &str) {
-        match self.run("file.open", json!({"path": path})) {
+        self.open_path_with(path, json!({}));
+    }
+
+    /// [`SheetApp::open_path`], with more of `file.open`'s parameters in `with`.
+    pub(crate) fn open_path_with(&mut self, path: &str, with: Json) {
+        let mut params = with;
+        if let Some(o) = params.as_object_mut() {
+            o.insert("path".into(), json!(path));
+        }
+        match self.run("file.open", params) {
+            // Another program has it open: the question is on its way, and nothing opened yet.
+            Ok(r) if r.get("opened") == Some(&json!(false)) => {}
             Ok(r) => self.after_open(Some(path), &r),
             // A password-protected workbook: ask for the password; the dialog opens it.
             Err(e) if e.contains(gridcraft_engine::io::PASSWORD_REQUIRED) => self.open_dialog("openPassword", json!({"path": path})),
@@ -113,6 +124,9 @@ impl SheetApp {
     /// forced hidden UI pass from saving the same change twice.
     pub(super) fn autosave(&mut self, ctx: &egui::Context) {
         let dirty_xlsx = self.session.active().is_some_and(|d| d.is_dirty() && d.path.as_deref().is_some_and(|p| p.ends_with(".xlsx")));
+        // Not while the file isn't the workbook's own to replace: Save asks about that, and a
+        // question nobody called for would interrupt the typing.
+        let dirty_xlsx = dirty_xlsx && crate::file_watch::state(self).is_none();
         let now = crate::monotonic_ms();
         let autosave_due =
             self.ui.autosave && self.editor.is_none() && self.text_box_editor.is_none() && now - self.grid.last_autosave > 2000.0 && dirty_xlsx;

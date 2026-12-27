@@ -32,6 +32,10 @@ pub const COPYRIGHT: &str =
 pub const SOURCE_URL: &str = "https://github.com/thegradespace/sheets";
 /// Where problems with this fork are reported.
 pub const ISSUES_URL: &str = "https://github.com/thegradespace/sheets/issues";
+/// What changed in each version.
+pub const RELEASES_URL: &str = "https://github.com/thegradespace/sheets/releases";
+/// Where people write for help.
+pub const SUPPORT_EMAIL: &str = "support@thegradespace.com";
 /// Upstream's source.
 pub const UPSTREAM_URL: &str = "https://github.com/storytold/gridcraft";
 /// The app id: the macOS bundle, the Linux desktop entry and icon, the Windows window id.

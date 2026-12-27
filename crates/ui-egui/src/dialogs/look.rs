@@ -295,6 +295,12 @@ pub(crate) fn primary(ui: &mut Ui, enabled: bool, label: impl Into<String>) -> e
     ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(label).color(t.on_accent)).fill(t.accent).min_size(BUTTON))
 }
 
+/// A footer button for an answer that loses something: filled red.
+pub(crate) fn danger(ui: &mut Ui, label: impl Into<String>) -> egui::Response {
+    let t = Tokens::get(ui.ctx());
+    ui.add(egui::Button::new(egui::RichText::new(label).color(t.window)).fill(t.danger).min_size(BUTTON))
+}
+
 /// Any other footer button, at least [`BUTTON`] in size.
 pub(crate) fn secondary(ui: &mut Ui, enabled: bool, label: impl Into<String>) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(label.into()).min_size(BUTTON))

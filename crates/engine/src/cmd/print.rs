@@ -235,7 +235,7 @@ pub(crate) fn export_pdf(s: &mut Session, p: &Json) -> Result<Json> {
     let (bytes, pages) = build_pdf(s, p, "file.exportPdf")?;
     match str_param(p, "path").filter(|x| !x.is_empty()) {
         Some(path) => {
-            crate::io::write_file(path, &bytes)?;
+            s.write_file(path, &bytes)?;
             Ok(json!({"pages": pages, "bytes": bytes.len(), "path": path}))
         }
         None => Ok(json!({"pages": pages, "bytes": bytes.len(), "base64": crate::io::base64_encode(&bytes)})),
@@ -246,7 +246,7 @@ fn print(s: &mut Session, p: &Json) -> Result<Json> {
     let (bytes, pages) = build_pdf(s, p, "file.print")?;
     let mut out = json!({"pages": pages, "bytes": bytes.len(), "base64": crate::io::base64_encode(&bytes)});
     if let Some(path) = str_param(p, "path").filter(|x| !x.is_empty()) {
-        crate::io::write_file(path, &bytes)?;
+        s.write_file(path, &bytes)?;
         out["path"] = json!(path);
     }
     Ok(out)

@@ -30,6 +30,11 @@ gridcraft-math = { workspace = true }
 image = { workspace = true }
 unicode-segmentation = "=1.13.3"
 
+# The user-immutable flag (Finder's Locked) on open workbooks' files (file_guard.rs). Already in
+# Cargo.lock, so this adds no new crate.
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["fs"] }
+
 [dev-dependencies]
 gridcraft-xlsx = { workspace = true, features = ["test-support"] }
 gridcraft-model = { workspace = true, features = ["test-support"] }

@@ -13,6 +13,9 @@ mod chart_svg;
 mod clip_html;
 pub mod cmd;
 pub mod display;
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::disallowed_methods)] // never on wasm: the clock is there
+pub mod file_guard;
 pub mod fill;
 pub mod io;
 pub mod links;
@@ -23,6 +26,9 @@ pub mod pivot;
 pub mod pivot_calc;
 pub mod recent;
 pub mod record;
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::disallowed_methods)] // never on wasm: the clock is there
+pub mod recovery;
 pub mod sample;
 pub mod selection;
 pub mod tables;
@@ -231,6 +237,14 @@ pub struct DocState {
     /// The Distinct Count PivotTable value fields (sheet, pivot, value) an .xlsx save has already
     /// told the user about (#3336), so only a field not yet disclosed raises the notice again.
     pub distinct_disclosed: Vec<(usize, usize, usize)>,
+    /// How `path` looked when it was read or saved here, to tell whether another program wrote it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) disk: Option<file_guard::FileStamp>,
+    /// The work kept after a crash that this workbook was brought back from, until it is saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) recovered: Option<recovery::Recovered>,
+    /// Opened with a password: no readable copy of it is kept (see [`recovery`]).
+    pub(crate) was_encrypted: bool,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -374,7 +388,16 @@ impl DocState {
             edits: None,
             go_to_recent: vec![],
             distinct_disclosed: vec![],
+            #[cfg(not(target_arch = "wasm32"))]
+            disk: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovered: None,
+            was_encrypted: false,
         }
+    }
+    /// A new workbook nothing has been done to, which an opened one takes the place of.
+    pub(crate) fn is_untouched_blank(&self) -> bool {
+        self.path.is_none() && !self.is_dirty() && self.undo.is_empty() && self.wb.sheets.iter().all(|sh| sh.cells.is_empty())
     }
     pub fn is_dirty(&self) -> bool {
         !Arc::ptr_eq(&self.wb, &self.saved)
@@ -575,6 +598,20 @@ pub struct Session {
     /// Measures cell text for AutoFit Column Width. Without it (CLI, MCP) AutoFit uses
     /// [`cmd::format::approx_text_width`].
     pub text_width: Option<TextWidth>,
+    /// The files of open workbooks, held while they are open ([`file_guard`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    file_guards: Option<file_guard::FileGuards>,
+    /// Copies of unsaved workbooks ([`recovery`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery: Option<recovery::Recovery>,
+}
+
+/// Without a file system there is nothing to hold.
+#[cfg(target_arch = "wasm32")]
+impl Session {
+    pub(crate) fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        io::write_file(path, bytes)
+    }
 }
 
 impl Session {

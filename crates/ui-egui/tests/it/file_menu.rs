@@ -277,17 +277,18 @@ fn translated_options_headings_show_no_context_prefix() {
 }
 
 #[test]
-fn file_account_shows_the_version_and_opens_about() {
+fn file_help_shows_the_version_and_privacy_and_opens_about() {
     let mut h = harness(Services::default());
-    choose(&mut h, "Account");
-    assert_eq!(page(&h), Some("account"));
+    choose(&mut h, "Help and privacy");
+    assert_eq!(page(&h), Some("help"));
     assert!(h.state().dialog.is_none());
     // The About dialog also shows the version; it must not be open yet.
-    h.get_by_label(env!("CARGO_PKG_VERSION"));
-    h.get_by_label(env!("CARGO_PKG_LICENSE"));
-    click(&mut h, "About Gradespace Sheets");
+    h.get_by_label_contains(env!("CARGO_PKG_VERSION"));
+    h.get_by_label_contains("Your workbooks stay on this computer.");
+    h.get_by_label_contains("support@thegradespace.com");
+    click(&mut h, "About and credits");
     assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("about"));
-    assert_eq!(page(&h), Some("account"), "About opens over the File view, like Protect Workbook on Info");
+    assert_eq!(page(&h), Some("help"), "About opens over the File view, like Protect Workbook on Info");
 }
 
 #[test]

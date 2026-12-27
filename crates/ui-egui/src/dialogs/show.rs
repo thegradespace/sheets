@@ -182,7 +182,7 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
     let window_id = egui::Id::unique("dialog").with(&d.name);
     // A question that must be answered dims the sheet behind it and gets room around its words.
     // Other dialogs stay undimmed: many of them pick cells from the sheet while open.
-    let question = d.name == "saveChanges";
+    let question = d.name == "saveChanges" || crate::file_watch::QUESTIONS.contains(&d.name.as_str());
     if question {
         let screen = ctx.content_rect();
         egui::Area::new(egui::Id::unique("dialog_scrim")).order(egui::Order::Middle).interactable(false).fixed_pos(screen.min).show(ctx, |ui| {
@@ -391,6 +391,12 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                             };
                             app.run_or_alert(id, json!({"path": t}));
                         }
+                    }
+                }
+                name if crate::file_watch::QUESTIONS.contains(&name) => {
+                    let (name, values) = (name.to_string(), d.values.clone().into());
+                    if !crate::file_watch::question(app, ui, &name, &values) {
+                        open = false;
                     }
                 }
                 "saveChanges" => {

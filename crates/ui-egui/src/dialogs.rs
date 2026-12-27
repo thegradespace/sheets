@@ -1141,6 +1141,9 @@ impl Dialog {
             "controlQuestion" => return crate::control_ui::open_question(&params),
             "saveCopy" => Dialog::custom("saveCopy", "Save a Copy", json!({"format": p("format")})),
             "saveChanges" => Dialog::custom("saveChanges", "Save Changes?", json!({"title": p("title"), "quit": p("quit")})),
+            "fileChanged" | "fileProtected" | "fileInUse" | "goBack" => {
+                Dialog::custom(name, &crate::file_watch::question_title(app, name), json!({"path": p("path"), "by": p("by")}))
+            }
             "start" => Dialog::custom("start", "Gradespace Sheets", json!({})),
             "comments" => {
                 app.grid.pane = None;

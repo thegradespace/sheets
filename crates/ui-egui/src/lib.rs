@@ -42,6 +42,7 @@ pub mod dnd;
 pub mod doc_windows;
 pub mod editor;
 pub mod equation;
+pub(crate) mod file_watch;
 mod floating_pictures;
 pub mod fonts;
 pub mod form_controls;

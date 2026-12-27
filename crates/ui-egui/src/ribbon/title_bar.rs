@@ -161,23 +161,28 @@ pub fn title_bar(app: &mut SheetApp, ui: &mut Ui) {
             });
             // Centred title, cut with "…" so it never runs under the controls on either side.
             let title = app.session.active().map(|d| d.display_title()).unwrap_or_default();
-            let dirty = app.session.active().is_some_and(|d| d.is_dirty());
+            let note = app.session.active().and_then(|d| crate::file_watch::title_note(app, d.uid));
+            let mark = match note {
+                Some("Edited") => " •".to_string(),
+                Some(note) => format!(" — {note}"),
+                None => String::new(),
+            };
             let max_w = title_max_width(rect.center().x, left_end, right.inner);
-            paint_title(ui, rect.center(), &title, dirty, max_w, t.text);
+            paint_title(ui, rect.center(), &title, &mark, max_w, t.text);
         });
     });
 }
 
-/// Lay out the title truncated to fit `max_w` together with the unsaved marker (when `dirty`).
+/// Lay out the title truncated to fit `max_w` together with `mark`, what the title says of the file (" •" when it has unsaved changes).
 fn title_galleys(
     painter: &egui::Painter,
     title: &str,
-    dirty: bool,
+    mark: &str,
     max_w: f32,
     color: Color32,
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let font = theme::ui_bold(13.0);
-    let dot = dirty.then(|| painter.layout_no_wrap(" •".to_string(), font.clone(), color));
+    let dot = (!mark.is_empty()).then(|| painter.layout_no_wrap(mark.to_string(), font.clone(), color));
     let dot_w = dot.as_ref().map_or(0.0, |g| g.size().x);
     let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((max_w - dot_w).max(0.0));
@@ -196,8 +201,8 @@ fn title_max_width(center_x: f32, left_end: f32, right_start: f32) -> f32 {
 
 /// Paint the workbook title centred on `center`, truncated with "…" to `max_w`. The unsaved
 /// marker stays visible however short the title gets.
-fn paint_title(ui: &Ui, center: egui::Pos2, title: &str, dirty: bool, max_w: f32, color: Color32) {
-    let (galley, dot) = title_galleys(ui.painter(), title, dirty, max_w, color);
+fn paint_title(ui: &Ui, center: egui::Pos2, title: &str, mark: &str, max_w: f32, color: Color32) {
+    let (galley, dot) = title_galleys(ui.painter(), title, mark, max_w, color);
     let dot_w = dot.as_ref().map_or(0.0, |g| g.size().x);
     let w = galley.size().x + dot_w;
     let left = center.x - w / 2.0;
@@ -350,7 +355,7 @@ mod title_bar_tests {
         ctx.set_fonts(theme::font_definitions());
         let mut out = (String::new(), 0.0, 0.0);
         let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let (galley, dot) = title_galleys(ui.painter(), title, dirty, max_w, Color32::WHITE);
+            let (galley, dot) = title_galleys(ui.painter(), title, if dirty { " •" } else { "" }, max_w, Color32::WHITE);
             for row in &galley.rows {
                 if let Some(first) = row.glyphs.first() {
                     assert!(row.glyphs.iter().all(|glyph| (glyph.pos.y - first.pos.y).abs() < 0.01), "title glyphs share a baseline: {title:?}");

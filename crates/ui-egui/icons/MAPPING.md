@@ -13,6 +13,7 @@ duotone, MIT, adapted; our own drawings on the same 256 grid). Licence: `LICENSE
 | `alignRight` | `text-align-right` | Phosphor Icons (MIT), adapted |
 | `alignTop` | `align-top` | Phosphor Icons (MIT), adapted |
 | `appearance` | `circle-half` | Phosphor Icons (MIT), adapted |
+| `assistant` | `robot` | Phosphor Icons (MIT), adapted |
 | `back` | `arrow-circle-left` | Phosphor Icons (MIT), adapted |
 | `bold` | `text-b` | Phosphor Icons (MIT), adapted |
 | `book` | `table` | Phosphor Icons (MIT), adapted |
@@ -76,6 +77,8 @@ duotone, MIT, adapted; our own drawings on the same 256 grid). Licence: `LICENSE
 | `gridlines` | `grid-nine` | Phosphor Icons (MIT), adapted |
 | `group` | `plus-square` | Phosphor Icons (MIT), adapted |
 | `header` | drawn (a page with its top band) | Gradespace Ltd, original |
+| `help` | `question` | Phosphor Icons (MIT), adapted |
+| `history` | `clock-counter-clockwise` | Phosphor Icons (MIT), adapted |
 | `home` | `house` | Phosphor Icons (MIT), adapted |
 | `icons` | `smiley` | Phosphor Icons (MIT), adapted |
 | `indentDec` | `text-outdent` | Phosphor Icons (MIT), adapted |
@@ -144,6 +147,7 @@ duotone, MIT, adapted; our own drawings on the same 256 grid). Licence: `LICENSE
 | `undo` | `arrow-u-up-left` | Phosphor Icons (MIT), adapted |
 | `ungroup` | `minus-square` | Phosphor Icons (MIT), adapted |
 | `validation` | `list-checks` | Phosphor Icons (MIT), adapted |
+| `warning` | `warning` | Phosphor Icons (MIT), adapted |
 | `wordArt` | `flag-banner` | Phosphor Icons (MIT), adapted |
 | `wrap` | drawn (lines with a return arrow) | Gradespace Ltd, original |
 | `zoom` | `magnifying-glass-plus` | Phosphor Icons (MIT), adapted |

@@ -85,6 +85,10 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self) {
         print::finish_pending_jobs();
+        // Said here because the exit below drops nothing: every file is let go of, and only the
+        // copies of work still unsaved stay.
+        self.app.session.end_recovery();
+        self.app.session.release_file_guards();
         save_prefs(&self.app);
         // A ready update installs once the process has exited. The macOS exit below skips
         // dropping the app, so the helper is started here. A nightly has no updater at all.
@@ -112,6 +116,21 @@ impl eframe::App for App {
 /// (`app_dirs`). Every writer of user state goes through it.
 fn config_dir() -> Option<std::path::PathBuf> {
     app_dirs::config_dir()
+}
+
+/// Holds open workbooks' files while they are open and keeps copies of unsaved work, in folders
+/// beside the settings.
+fn protect_files(app: &mut SheetApp) {
+    if !prefs_enabled() {
+        return;
+    }
+    let Some(dir) = config_dir() else { return };
+    if let Err(e) = app.session.enable_file_protection(&dir.join("open-files")) {
+        log::warn!("open workbooks' files are not held: {e}");
+    }
+    if let Err(e) = app.session.enable_recovery(&dir.join("recovery")) {
+        log::warn!("no copies of unsaved work are kept: {e}");
+    }
 }
 
 /// Runs without preferences (`GRIDCRAFT_NO_PREFS`, agents' test runs) neither read nor write
@@ -527,8 +546,13 @@ fn main() -> eframe::Result<()> {
     // Files named on the command line (a double-click on Windows and Linux) open as File › Open
     // opens them: a password-protected one asks for its password, and errors are shown, not
     // only logged. Each replaces the untouched blank Book1, as a file opened from Finder does.
+    protect_files(&mut app);
     for f in &files {
         app.open_path(f);
+    }
+    // What a crash or a force quit left unsaved opens again, behind a file the person asked for.
+    if app.session.reopen_after_crash(!files.is_empty()) > 0 {
+        app.after_engine();
     }
     // Linux/BSD: Excel's layout — no window-manager title bar above ours; our title bar carries the
     // window controls. `GRIDCRAFT_SYSTEM_TITLEBAR=1` keeps the system frame.

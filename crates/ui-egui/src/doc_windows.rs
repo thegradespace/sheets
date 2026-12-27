@@ -254,8 +254,8 @@ fn visible_windows(app: &SheetApp) -> Vec<u64> {
 /// unsaved changes.
 fn window_title(app: &SheetApp, window: u64) -> String {
     let title = app.session.window_title(window).unwrap_or_default();
-    let dirty = app.session.window(window).and_then(|w| app.session.documents().iter().find(|d| d.uid == w.doc_uid)).is_some_and(|d| d.is_dirty());
-    let title = if dirty { format!("{title} — Edited") } else { title };
+    let note = app.session.window(window).and_then(|w| crate::file_watch::title_note(app, w.doc_uid));
+    let title = note.map_or_else(|| title.clone(), |note| format!("{title} — {note}"));
     // Nightly says which channel the window belongs to; stable titles are unchanged.
     crate::channel::window_title(&title)
 }

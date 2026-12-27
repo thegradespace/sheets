@@ -3104,6 +3104,7 @@ dependencies = [
  "gridcraft-xlsx",
  "image",
  "log",
+ "nix",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3197,6 +3198,7 @@ dependencies = [
 name = "gridcraft-ui-egui"
 version = "0.20.102"
 dependencies = [
+ "chrono",
  "craft-behavior",
  "craft-host",
  "craft-i18n",
