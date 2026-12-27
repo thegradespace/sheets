@@ -182,7 +182,7 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
     draw_sparklines(pg, wb, si, sh, b, block);
     for (imi, im) in sh.images.iter().enumerate() {
         let r = anchor_rect(sh, &im.anchor);
-        if !visible(r) {
+        if im.is_hidden() || !visible(r) {
             continue;
         }
         let (x, y, w, h) = place(r);
@@ -191,15 +191,29 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
         let room = pg.image_room();
         if let Some(decoded) = pics.get(PicKey::Floating(si, imi), || decode_image(&im.data, mw, mh, room)) {
             let (px, pw, ph) = &*decoded;
-            pg.image_rgba(Rect::new(x, y, w, h), px, [*pw, *ph]);
+            let [x0, y0, x1, y1] = im.shown();
+            if [x0, y0, x1, y1] == [0.0, 0.0, 1.0, 1.0] {
+                pg.image_rgba(Rect::new(x, y, w, h), px, [*pw, *ph]);
+            } else {
+                // A cropped picture: the whole one, larger, behind a window of the frame's size.
+                let (fw, fh) = (w / (x1 - x0), h / (y1 - y0));
+                pg.save();
+                pg.clip_rect(x, y, w, h);
+                pg.image_rgba(Rect::new(x - x0 * fw, y - y0 * fh, fw, fh), px, [*pw, *ph]);
+                pg.restore();
+            }
         }
     }
     for shp in &sh.shapes {
         let r = anchor_rect(sh, &shp.anchor);
-        if !visible(r) {
+        if shp.is_hidden() || !visible(r) {
             continue;
         }
         let (x, y, w, h) = place(r);
+        if shp.kind == ShapeKind::Group {
+            draw_group(pg, wb, shp, b, (x, y, w, h));
+            continue;
+        }
         if shp.kind == ShapeKind::Equation {
             let ink = rgb_of(shp.line, wb).unwrap_or([0, 0, 0]);
             match shp.math.get(&shp.text) {
@@ -263,6 +277,22 @@ fn draw_sparklines(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, b: &Bloc
             }
         }
         draw_prims(pg, &prims, Xf { ox: x, oy: y, k: b.k });
+    }
+}
+
+/// A group's shapes in its frame, turned with it.
+fn draw_group(pg: &mut Page, wb: &Workbook, group: &gridcraft_model::Shape, b: &Block, (x, y, w, h): (f32, f32, f32, f32)) {
+    let turn = if group.rotation.is_finite() { group.rotation } else { 0.0 };
+    let (sn, cs) = turn.to_radians().sin_cos();
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    for item in group.items() {
+        let [ix, iy, iw, ih] = item.rect;
+        let (iw, ih) = (iw * w, ih * h);
+        let (dx, dy) = (x + ix * w + iw / 2.0 - cx, y + iy * h + ih / 2.0 - cy);
+        let (mx, my) = (cx + dx * cs - dy * sn, cy + dx * sn + dy * cs);
+        let mut shape = item.shape.clone();
+        shape.rotation = (shape.rotation + turn).rem_euclid(360.0);
+        draw_shape(pg, wb, &shape, b, (mx - iw / 2.0, my - ih / 2.0, iw, ih));
     }
 }
 

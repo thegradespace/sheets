@@ -739,9 +739,8 @@ fn read_craft_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &
     let mut info = LineInfo::default();
     if let Some(ht) = row.height {
         info.custom = row.custom_height;
-        if info.custom || (pt_to_px(ht) - sheet.default_row_height).abs() > 0.5 {
-            info.size = Some(pt_to_px(ht));
-        }
+        // Kept even when it is the sheet's default height: a row without a height is one to fit.
+        info.size = Some(pt_to_px(ht));
     }
     info.hidden = row.hidden;
     info.outline = row.outline_level.min(7);
@@ -1125,6 +1124,7 @@ mod tests {
             known_function: None,
             python: Default::default(),
             chart_parts: vec![],
+            shape_parts: vec![],
             cells: 0,
             shared_formula_bytes: 0,
             legacy_formulas: vec![],

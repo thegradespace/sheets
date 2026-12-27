@@ -325,6 +325,89 @@ impl KeptReader {
         }
     }
 
+    /// Fills in the relationships and parts of the shapes read into `sheet` (`Ctx::shape_parts`).
+    /// What refers to a part that can't be kept is taken out of the shape's XML.
+    pub fn shapes(&mut self, cx: &mut Ctx<'_>, sheet: &mut Sheet) {
+        use crate::drawing::kept;
+        let read = std::mem::take(&mut cx.shape_parts);
+        let mut drawings: HashMap<String, Vec<PreservedRel>> = HashMap::new();
+        // One picture is often in many shapes.
+        let mut found: HashMap<String, Option<Vec<PreservedPart>>> = HashMap::new();
+        let mut incomplete = 0usize;
+        for (id, drawing) in read {
+            let shape = sheet.shapes.iter().position(|s| s.id == id);
+            let image = sheet.images.iter().position(|s| s.id == id);
+            let source = match (shape, image) {
+                (Some(i), _) => sheet.shapes.get(i).and_then(|s| s.source.as_deref()),
+                (None, Some(i)) => sheet.images.get(i).and_then(|s| s.source.as_deref()).map(|s| &s.object),
+                (None, None) => None,
+            };
+            let Some(src) = source.cloned() else { continue };
+            let mut put = |src: gridcraft_model::ShapeSource| {
+                if let Some(s) = shape.and_then(|i| sheet.shapes.get_mut(i)) {
+                    s.source = Some(Arc::new(src));
+                } else if let Some(s) = image.and_then(|i| sheet.images.get_mut(i))
+                    && let Some(old) = s.source.as_deref()
+                {
+                    s.source = Some(Arc::new(gridcraft_model::PictureSource { object: src, ..old.clone() }));
+                }
+            };
+            if src.xml.len() > self.budget {
+                incomplete += 1;
+                put(gridcraft_model::ShapeSource { xml: String::new(), ..src });
+                continue;
+            }
+            self.budget -= src.xml.len();
+            let all = drawings.entry(drawing).or_insert_with_key(|d| raw_rels(cx, d).unwrap_or_default());
+            let mut lost: HashSet<String> = kept::rel_ids(&src.xml);
+            // The picture itself is written with the sheet's pictures.
+            let own = image.and_then(|_| kept::picture_rel(&src.xml));
+            if let Some(own) = &own {
+                lost.remove(own);
+            }
+            if lost.is_empty() {
+                continue;
+            }
+            let (mut rels, mut parts) = (vec![], vec![]);
+            for r in kept::used_rels(&src.xml, all) {
+                if !self.on || own.as_ref() == Some(&r.id) {
+                    continue;
+                }
+                let kept = if r.external {
+                    Some(vec![])
+                } else {
+                    let key = format!("{} {}", kind(&r.rel_type), normalize(&r.target));
+                    match found.get(&key) {
+                        Some(k) => k.clone(),
+                        None => {
+                            let k = self.closure(cx, &r, &HashSet::new(), GROUP_GRAPH).ok();
+                            found.insert(key, k.clone());
+                            k
+                        }
+                    }
+                };
+                let Some(more) = kept else { continue };
+                lost.remove(&r.id);
+                for p in more {
+                    if !parts.iter().any(|q: &PreservedPart| q.name == p.name) {
+                        parts.push(p);
+                    }
+                }
+                rels.push(r);
+            }
+            let mut src = src;
+            if !lost.is_empty() {
+                incomplete += 1;
+                src.xml = kept::without_rels(&src.xml, &lost).unwrap_or_default();
+            }
+            (src.rels, src.parts) = (rels, parts);
+            put(src);
+        }
+        if incomplete > 0 {
+            cx.warn(format!("{incomplete} shape(s) or picture(s) on sheet \"{}\" hold a link, picture or chart that will not be saved", sheet.name));
+        }
+    }
+
     /// The caches of the kept PivotTables, each with its `<pivotCache>` entry (original `cacheId`
     /// and relationship id).
     fn keep_pivot_caches(&mut self, cx: &mut Ctx<'_>, wb_xml: &xml::El, wb_rels: &[PreservedRel], p: &mut Preserved, seen: &mut HashSet<String>) {

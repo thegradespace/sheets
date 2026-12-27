@@ -20,6 +20,7 @@ mod extlist;
 mod fixtures;
 mod google_sheets_dummy;
 mod ink_roundtrip;
+mod kept_shapes;
 mod literal_category_roundtrip;
 mod locale_numfmt;
 mod malformed;

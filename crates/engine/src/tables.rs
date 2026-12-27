@@ -360,7 +360,7 @@ pub(crate) fn sync_headers(cx: &mut crate::cmd::Ctx) {
         if taken.get(&old.to_lowercase()) == Some(&col) {
             taken.remove(&old.to_lowercase());
         }
-        let base = if text.trim().is_empty() { format!("Column{}", col + 1) } else { text.clone() };
+        let base = if text.is_empty() { format!("Column{}", col + 1) } else { text.clone() };
         let k = next.entry(base.to_lowercase()).or_insert(2);
         let mut name = base.clone();
         while taken.contains_key(&name.to_lowercase()) {

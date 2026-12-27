@@ -67,7 +67,8 @@ pub use rebase::{SheetKept, rebase_links};
 #[cfg(test)]
 pub(crate) use write::sheet_names_in;
 pub use write::{
-    KeptOut, SheetIds, WorkbookKept, finish_style_ids, kept_chart, workbook_elements, write_kept_chart, write_package_rels, write_workbook,
+    KeptOut, SheetIds, WorkbookKept, finish_style_ids, kept_chart, workbook_elements, write_kept_chart, write_package_rels, write_shape_parts,
+    write_workbook,
 };
 
 /// Most bytes kept for one workbook.
@@ -179,6 +180,9 @@ const CHART_SHEET_GRAPH: &[&str] = &["chartsheet", "drawing", "chart", "chartex"
 /// Relationship kinds an embedded chart part reaches that are otherwise rewritten: its style,
 /// colour and user-shape parts are kept with it. A drawing or worksheet is never reached.
 const CHART_GRAPH: &[&str] = &["chart", "chartstyle", "chartcolorstyle", "chartusershapes"];
+
+/// Rewritten kinds a kept shape or group reaches: the charts inside a group.
+const GROUP_GRAPH: &[&str] = &["chart", "chartex", "chartstyle", "chartcolorstyle", "chartusershapes"];
 
 /// Part-name prefixes (lower case) GridCraft's writer never produces: kept parts there keep their
 /// original names. Anything else is renamed so it can't collide with written parts.

@@ -438,6 +438,30 @@ pub fn write_kept_chart(k: &PreservedChart, name: &str, drawing_rels: &mut Rels,
     drawing_rels.add("chart", &format!("/{name}"))
 }
 
+/// Writes the parts a kept shape needs, its pictures shared with the workbook's others. Returns
+/// its relationships' new ids in the drawing.
+pub fn write_shape_parts(src: &gridcraft_model::ShapeSource, drawing_rels: &mut Rels, out: &mut Out) -> HashMap<String, String> {
+    let mut ids = HashMap::new();
+    let mut others = vec![];
+    for r in &src.rels {
+        let picture =
+            (!r.external && is_kind(r, &["image"])).then(|| src.parts.iter().find(|p| normalize(&p.name) == normalize(&r.target))).flatten();
+        match picture.and_then(|p| Some((p, p.name.rsplit_once('.')?.1.to_ascii_lowercase()))) {
+            Some((p, ext)) => {
+                out.default_type(&ext, &p.content_type);
+                let file = out.image_part(&ext, &p.data);
+                ids.insert(r.id.clone(), drawing_rels.add_raw(&r.rel_type, &format!("../media/{file}"), false));
+            }
+            None => others.push(r.clone()),
+        }
+    }
+    let reach: Vec<PreservedPart> =
+        src.parts.iter().filter(|p| !src.rels.iter().any(|r| !others.contains(r) && normalize(&r.target) == normalize(&p.name))).cloned().collect();
+    let names = write_parts(out, &reach);
+    ids.extend(attach(drawing_rels, &others, &names));
+    ids
+}
+
 /// Writes the workbook's kept parts and relationships. Chart sheets that can't be written back
 /// (see [`chart_sheet_usable`]) are left out with the parts only they reach.
 pub fn write_workbook(wb: &Workbook, wb_rels: &mut Rels, out: &mut Out) -> WorkbookKept {

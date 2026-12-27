@@ -949,6 +949,37 @@ pub struct Image {
     pub data: std::sync::Arc<Vec<u8>>,
     pub mime: String,
     pub alt: String,
+    /// The picture as the file it was read from has it: its crop, border, effects and link.
+    #[serde(skip)]
+    pub source: Option<std::sync::Arc<PictureSource>>,
+}
+
+/// A picture's own XML in the file it was read from (see [`ShapeSource`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureSource {
+    pub object: ShapeSource,
+    /// The picture it shows; one put in its place starts afresh.
+    pub data: std::sync::Arc<Vec<u8>>,
+    /// What is cut off its left, top, right and bottom, as fractions of the whole picture.
+    pub crop: [f32; 4],
+}
+
+impl Image {
+    /// The source, while the picture is still the one read from the file.
+    pub fn kept(&self) -> Option<&PictureSource> {
+        self.source.as_deref().filter(|s| std::sync::Arc::ptr_eq(&s.data, &self.data) || s.data == self.data)
+    }
+
+    /// The part of the picture shown: left, top, right and bottom, as fractions of the whole.
+    pub fn shown(&self) -> [f32; 4] {
+        let [l, t, r, b] = self.kept().map_or([0.0; 4], |s| s.crop);
+        if l + r < 1.0 && t + b < 1.0 { [l, t, 1.0 - r, 1.0 - b] } else { [0.0, 0.0, 1.0, 1.0] }
+    }
+
+    /// Hidden in the file it came from: neither drawn nor clickable.
+    pub fn is_hidden(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.object.hidden)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -972,6 +1003,9 @@ pub enum ShapeKind {
     /// An equation: `Shape::text` holds its LaTeX source, `Shape::line` its ink colour
     /// (`Color::Auto` for the sheet's text colour) and `Shape::math` its cached layout.
     Equation,
+    /// Shapes grouped in the file they came from: drawn from [`ShapeSource::items`] and moved,
+    /// resized, copied and deleted as one object.
+    Group,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -991,6 +1025,56 @@ pub struct Shape {
     /// An equation's layout, rebuilt from `text` and never saved.
     #[serde(skip)]
     pub math: EquationCache,
+    /// The shape as the file it was read from has it (see [`ShapeSource`]).
+    #[serde(skip)]
+    pub source: Option<std::sync::Arc<ShapeSource>>,
+}
+
+/// A shape's own XML in the file it was read from, so that what the model doesn't hold (its real
+/// geometry, gradients, links, macros, mixed text formatting…) survives a save. It belongs to the
+/// shape, so it follows a copy to another sheet or workbook.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeSource {
+    /// The object element (`xdr:sp`, `xdr:cxnSp`, `xdr:grpSp`), with its namespaces declared.
+    pub xml: String,
+    /// Its `xdr:clientData` (whether it prints and is locked).
+    pub client: Option<String>,
+    /// Hidden in the file: kept, never drawn.
+    pub hidden: bool,
+    /// The shape as it was read (id 0, default anchor, no source): what tells an edited shape.
+    pub shape: Shape,
+    /// The size it had, in pixels.
+    pub size: (f32, f32),
+    /// The relationships its XML refers to, and the parts behind them.
+    pub rels: Vec<crate::PreservedRel>,
+    pub parts: Vec<crate::PreservedPart>,
+    /// A group's shapes, nested groups included, back to front.
+    pub items: Vec<GroupItem>,
+}
+
+/// One shape of a [`ShapeKind::Group`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupItem {
+    /// Left, top, width and height as fractions of the group's frame.
+    pub rect: [f32; 4],
+    pub shape: Shape,
+}
+
+impl Shape {
+    /// Hidden in the file it came from (Excel's Selection pane): neither drawn nor clickable.
+    pub fn is_hidden(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.hidden)
+    }
+
+    /// The shapes of a group.
+    pub fn items(&self) -> &[GroupItem] {
+        self.source.as_ref().map_or(&[], |s| &s.items)
+    }
+
+    /// The shape without its id, position and source: what [`ShapeSource::shape`] is compared on.
+    pub fn unplaced(&self) -> Shape {
+        Shape { id: 0, anchor: Anchor::default(), source: None, ..self.clone() }
+    }
 }
 
 /// The laid-out form of an equation's LaTeX source. It is derived data: rebuilt by

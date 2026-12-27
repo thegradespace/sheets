@@ -4673,6 +4673,7 @@ fn add_image(s: &mut Session, cell: &str, mode: gridcraft_model::AnchorMode) -> 
         data: tiny_png().into(),
         mime: "image/png".into(),
         alt: String::new(),
+        source: None,
     });
     id
 }
@@ -8604,4 +8605,29 @@ fn formula_messages_name_what_was_typed() {
     let e = s.execute("cell.set", json!({"cell": "A1", "input": "='[Prices.xlsx]Sheet1'!A1*2"})).unwrap_err().to_string();
     assert!(e.contains("another workbook"), "{e}");
     s.execute("cell.set", json!({"cell": "A1", "input": "=Sheet1!B1"})).unwrap();
+}
+
+/// A row whose height the file gives keeps it on open, even at the sheet's default height and with
+/// wrapped text that would need more, as in Excel; a row without one grows to its text.
+#[test]
+fn open_keeps_the_row_heights_a_file_gives() {
+    let default_h = gridcraft_model::DEFAULT_ROW_HEIGHT;
+    let mut wb = gridcraft_model::Workbook::new();
+    let mut st = wb.styles.get(gridcraft_model::StyleId(0)).clone();
+    st.align.wrap = true;
+    let wrap = wb.styles.intern(st);
+    let sh = wb.sheet_mut(0).unwrap();
+    for (row, size) in [(1u32, Some(default_h)), (2, Some(35.0)), (3, None)] {
+        sh.set_value(CellRef::new(row, 0), Value::text("many words that wrap over several lines in a narrow column"));
+        sh.set_style(CellRef::new(row, 0), wrap);
+        if size.is_some() {
+            sh.rows.entry(row).or_default().size = size;
+        }
+    }
+    let bytes = gridcraft_xlsx::write_xlsx(&wb).unwrap();
+    let mut s = Session::new();
+    s.execute("file.open", json!({"name": "h.xlsx", "base64": crate::io::base64_encode(&bytes)})).unwrap();
+    let h = |r| s.doc().unwrap().wb.active().unwrap().row_height(r);
+    assert!((h(1) - default_h).abs() < 0.5 && (h(2) - 35.0).abs() < 0.5, "{} {}", h(1), h(2));
+    assert!(h(3) > default_h * 2.0, "{}", h(3));
 }

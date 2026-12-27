@@ -292,6 +292,72 @@ pub(crate) fn objects_hidden(wb: &Workbook) -> bool {
     wb.show_objects == gridcraft_engine::model::ShowObjects::None
 }
 
+/// One shape in the rectangle `r`, unturned.
+fn paint_shape(p: &Painter, wb: &Workbook, sp: &gridcraft_engine::model::Shape, r: Rect, z: f32, show_text: bool) {
+    let mut label = true;
+    let fill = sp.fill.resolve(&wb.theme).map(theme::color32).unwrap_or(Color32::TRANSPARENT);
+    let line = if sp.format.no_line { Color32::TRANSPARENT } else { sp.line.resolve(&wb.theme).map(theme::color32).unwrap_or(Color32::DARK_GRAY) };
+    match sp.kind {
+        // WordArt is only its text (no fill or outline of its own).
+        ShapeKind::WordArt => {}
+        // Its shapes are painted one by one (see `paint_objects`).
+        ShapeKind::Group => label = false,
+        ShapeKind::Rectangle | ShapeKind::TextBox => {
+            p.rect_filled(r, 0.0, fill);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, line), StrokeKind::Inside);
+        }
+        ShapeKind::RoundedRectangle => {
+            p.rect_filled(r, 10.0 * z, fill);
+            p.rect_stroke(r, 10.0 * z, Stroke::new(1.0, line), StrokeKind::Inside);
+        }
+        ShapeKind::Ellipse => {
+            let pts: Vec<Pos2> = (0..64)
+                .map(|i| {
+                    let a = i as f32 / 64.0 * std::f32::consts::TAU;
+                    pos2(r.center().x + r.width() / 2.0 * a.cos(), r.center().y + r.height() / 2.0 * a.sin())
+                })
+                .collect();
+            p.add(PathShape::convex_polygon(pts, fill, Stroke::new(1.0, line)));
+        }
+        ShapeKind::Triangle => {
+            p.add(PathShape::convex_polygon(vec![pos2(r.center().x, r.top()), r.right_bottom(), r.left_bottom()], fill, Stroke::new(1.0, line)));
+        }
+        ShapeKind::Ink => {
+            let pt = gridcraft_engine::cmd::draw::ink_width(sp);
+            let w = pt * z;
+            let pts: Vec<Pos2> = gridcraft_engine::cmd::draw::ink_points(sp).iter().map(|q| pos2(r.left() + q[0] * z, r.top() + q[1] * z)).collect();
+            if pts.len() >= 2 {
+                let col = ink_color(line, pt);
+                p.add(PathShape::line(pts, PathStroke::new(w, col)));
+            }
+            label = false;
+        }
+        ShapeKind::Icon => {
+            if let Some(icon) = crate::icons::from_name(&sp.text) {
+                let t = Tokens::get(p.ctx());
+                crate::icons::paint_on_sheet(p, r, icon, if fill == Color32::TRANSPARENT { t.cell_text } else { fill });
+            }
+            label = false;
+        }
+        ShapeKind::Equation => {
+            crate::equation::paint_shape(p, r, sp, wb, z);
+            label = false;
+        }
+        ShapeKind::Line | ShapeKind::Arrow => {
+            p.line_segment([r.left_top(), r.right_bottom()], Stroke::new(2.0, line));
+            if sp.kind == ShapeKind::Arrow {
+                let d = (r.right_bottom() - r.left_top()).normalized();
+                let n = vec2(-d.y, d.x);
+                let tip = r.right_bottom();
+                p.add(PathShape::convex_polygon(vec![tip, tip - d * 10.0 + n * 5.0, tip - d * 10.0 - n * 5.0], line, Stroke::NONE));
+            }
+        }
+    }
+    if label && show_text && !sp.text.is_empty() {
+        paint_shape_text(p, wb, sp, r, z);
+    }
+}
+
 pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Workbook>, si: usize, sh: &Sheet) -> Vec<PaintedObject> {
     let mut painted = Vec::new();
     if objects_hidden(wb) {
@@ -322,71 +388,22 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     let doc = app.session.active().map_or(0, |d| d.uid);
     for sp in &sh.shapes {
         let r = anchor_rect(geo, sh, &sp.anchor);
-        if !r.intersects(p.clip_rect()) {
+        if sp.is_hidden() || !r.intersects(p.clip_rect()) {
             continue;
         }
         let start = p.add(egui::Shape::Noop);
-        let mut label = true;
-        let fill = sp.fill.resolve(&wb.theme).map(theme::color32).unwrap_or(Color32::TRANSPARENT);
-        let line =
-            if sp.format.no_line { Color32::TRANSPARENT } else { sp.line.resolve(&wb.theme).map(theme::color32).unwrap_or(Color32::DARK_GRAY) };
-        match sp.kind {
-            // WordArt is only its text (no fill or outline of its own).
-            ShapeKind::WordArt => {}
-            ShapeKind::Rectangle | ShapeKind::TextBox => {
-                p.rect_filled(r, 0.0, fill);
-                p.rect_stroke(r, 0.0, Stroke::new(1.0, line), StrokeKind::Inside);
-            }
-            ShapeKind::RoundedRectangle => {
-                p.rect_filled(r, 10.0 * geo.z, fill);
-                p.rect_stroke(r, 10.0 * geo.z, Stroke::new(1.0, line), StrokeKind::Inside);
-            }
-            ShapeKind::Ellipse => {
-                let pts: Vec<Pos2> = (0..64)
-                    .map(|i| {
-                        let a = i as f32 / 64.0 * std::f32::consts::TAU;
-                        pos2(r.center().x + r.width() / 2.0 * a.cos(), r.center().y + r.height() / 2.0 * a.sin())
-                    })
-                    .collect();
-                p.add(PathShape::convex_polygon(pts, fill, Stroke::new(1.0, line)));
-            }
-            ShapeKind::Triangle => {
-                p.add(PathShape::convex_polygon(vec![pos2(r.center().x, r.top()), r.right_bottom(), r.left_bottom()], fill, Stroke::new(1.0, line)));
-            }
-            ShapeKind::Ink => {
-                let pt = gridcraft_engine::cmd::draw::ink_width(sp);
-                let w = pt * geo.z;
-                let pts: Vec<Pos2> =
-                    gridcraft_engine::cmd::draw::ink_points(sp).iter().map(|q| pos2(r.left() + q[0] * geo.z, r.top() + q[1] * geo.z)).collect();
-                if pts.len() >= 2 {
-                    let col = ink_color(line, pt);
-                    p.add(PathShape::line(pts, PathStroke::new(w, col)));
-                }
-                label = false;
-            }
-            ShapeKind::Icon => {
-                if let Some(icon) = crate::icons::from_name(&sp.text) {
-                    let t = Tokens::get(p.ctx());
-                    crate::icons::paint_on_sheet(p, r, icon, if fill == Color32::TRANSPARENT { t.cell_text } else { fill });
-                }
-                label = false;
-            }
-            ShapeKind::Equation => {
-                crate::equation::paint_shape(p, r, sp, wb, geo.z);
-                label = false;
-            }
-            ShapeKind::Line | ShapeKind::Arrow => {
-                p.line_segment([r.left_top(), r.right_bottom()], Stroke::new(2.0, line));
-                if sp.kind == ShapeKind::Arrow {
-                    let d = (r.right_bottom() - r.left_top()).normalized();
-                    let n = vec2(-d.y, d.x);
-                    let tip = r.right_bottom();
-                    p.add(PathShape::convex_polygon(vec![tip, tip - d * 10.0 + n * 5.0, tip - d * 10.0 - n * 5.0], line, Stroke::NONE));
+        paint_shape(p, wb, sp, r, geo.z, !app.editing_text_box(sp.id));
+        if sp.kind == ShapeKind::Group {
+            for item in sp.items() {
+                let [x, y, w, h] = item.rect;
+                let at = pos2(r.left() + x * r.width(), r.top() + y * r.height());
+                let ir = Rect::from_min_size(at, vec2(w * r.width(), h * r.height()));
+                let first = p.add(egui::Shape::Noop);
+                paint_shape(p, wb, &item.shape, ir, geo.z, true);
+                if item.shape.rotation != 0.0 {
+                    turn_painted(p, first, ir.center(), item.shape.rotation);
                 }
             }
-        }
-        if label && !sp.text.is_empty() && !app.editing_text_box(sp.id) {
-            paint_shape_text(p, wb, sp, r, geo.z);
         }
         if sp.rotation != 0.0 {
             turn_painted(p, start, r.center(), sp.rotation);
@@ -395,12 +412,13 @@ pub(crate) fn paint_objects(app: &SheetApp, p: &Painter, geo: &Geo, wb: &Arc<Wor
     }
     for im in &sh.images {
         let r = anchor_rect(geo, sh, &im.anchor);
-        if !r.intersects(p.clip_rect()) {
+        if im.is_hidden() || !r.intersects(p.clip_rect()) {
             continue;
         }
         let start = p.add(egui::Shape::Noop);
         if let Some(tex) = crate::floating_pictures::texture(p.ctx(), doc, im, r) {
-            p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            let [x0, y0, x1, y1] = im.shown();
+            p.image(tex.id(), r, Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), Color32::WHITE);
         } else {
             p.rect_filled(r, 0.0, Tokens::get(p.ctx()).sheet_track);
         }
@@ -697,13 +715,13 @@ pub fn hit(app: &SheetApp, geo: &Geo, sh: &Sheet, p: Pos2) -> Option<(ObjRef, Re
             return Some((ObjRef::new(ObjKind::Chart, ch.id), r));
         }
     }
-    for im in sh.images.iter().rev() {
+    for im in sh.images.iter().rev().filter(|im| !im.is_hidden()) {
         let r = anchor_rect(geo, sh, &im.anchor);
         if r.contains(p) {
             return Some((ObjRef::new(ObjKind::Image, im.id), r));
         }
     }
-    for s in sh.shapes.iter().rev() {
+    for s in sh.shapes.iter().rev().filter(|s| !s.is_hidden()) {
         let r = anchor_rect(geo, sh, &s.anchor);
         if r.expand(3.0).contains(crate::frame::turn(p, r.center(), -s.rotation)) {
             let kind = if s.kind == ShapeKind::Equation { ObjKind::Equation } else { ObjKind::Shape };

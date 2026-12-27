@@ -331,13 +331,13 @@ pub fn write(out: &mut Out, workbook_rels: &mut Rels) -> Result<(), IoError> {
     for (name, content_type, relation, bytes) in [
         (
             "rdrichvalue.xml",
-            "application/vnd.ms-excel.rdRichValue+xml",
+            "application/vnd.ms-excel.rdrichvalue+xml",
             "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValue",
             data.into_bytes(),
         ),
         (
             "rdrichvaluestructure.xml",
-            "application/vnd.ms-excel.rdRichValueStructure+xml",
+            "application/vnd.ms-excel.rdrichvaluestructure+xml",
             "http://schemas.microsoft.com/office/2017/06/relationships/rdRichValueStructure",
             structures.into_bytes(),
         ),

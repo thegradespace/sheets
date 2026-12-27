@@ -458,7 +458,10 @@ fn write_sheet_drawing_rel(
         out.default_type(ext, image_content_type(ext));
         let file = out.image_part(ext, &img.data);
         let rid = drels.add("image", &format!("../media/{file}"));
-        objs.push(Obj::Image(img, rid));
+        objs.push(match crate::drawing::kept::picture(img, &rid, &mut drels, out) {
+            Some(k) => Obj::Kept(&img.anchor, k),
+            None => Obj::Image(img, rid),
+        });
     }
     for ch in &sheet.charts {
         out.charts += 1;
@@ -487,10 +490,14 @@ fn write_sheet_drawing_rel(
         objs.push(Obj::Chart(ch, rid));
     }
     for sh in &sheet.shapes {
-        objs.push(Obj::Shape(sh));
+        match crate::drawing::kept::object(wb, sh, &mut drels, out) {
+            Some(k) => objs.push(Obj::Kept(&sh.anchor, k)),
+            None if sh.kind == gridcraft_model::ShapeKind::Group => {}
+            None => objs.push(Obj::Shape(sh)),
+        }
     }
     objs.extend(slicers.iter().map(|s| Obj::Slicer(s.slicer, &s.name)));
-    out.part(&format!("xl/drawings/drawing{dn}.xml"), Some(CT_DRAWING), crate::drawing::write_drawing(sheet, &wb.theme, &objs).into_bytes());
+    out.part(&format!("xl/drawings/drawing{dn}.xml"), Some(CT_DRAWING), crate::drawing::write_drawing(sheet, &wb.theme, objs).into_bytes());
     if !drels.is_empty() {
         out.part(&format!("xl/drawings/_rels/drawing{dn}.xml.rels"), None, drels.xml().into_bytes());
     }

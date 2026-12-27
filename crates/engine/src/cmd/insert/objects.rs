@@ -90,6 +90,7 @@ pub(super) fn insert_picture(s: &mut Session, p: &Json) -> Result<Json> {
         data: data.into(),
         mime,
         alt: str_param(p, "alt").unwrap_or("").into(),
+        source: None,
     };
     let sheet = d.wb.active_sheet();
     edit(s, |cx| {
@@ -165,6 +166,7 @@ pub(super) fn insert_shape(s: &mut Session, p: &Json) -> Result<Json> {
         format: Default::default(),
         rotation: 0.0,
         math: Default::default(),
+        source: None,
     };
     let sheet = d.wb.active_sheet();
     edit(s, |cx| {

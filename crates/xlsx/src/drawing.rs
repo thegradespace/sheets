@@ -18,6 +18,7 @@ use crate::tables::EMU_PER_PX;
 use crate::xml::{El, esc, esc_attr};
 
 mod ink;
+pub(crate) mod kept;
 
 // ---------------------------------------------------------------- reading
 
@@ -171,6 +172,8 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
             CraftItem::Other(_) => {}
         }
     }
+    // A form control's hidden stand-in is not a shape of the sheet.
+    alt_anchors.retain(|a| !kept::stands_in_for_control(&a.object));
     for (n, craft_a) in anchors.into_iter().chain(alt_anchors.iter()).enumerate() {
         let anchor = placement_to_anchor(&craft_a.placement, sheet);
         let n = n + 1;
@@ -202,7 +205,12 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     };
                     let alt = obj.path(&["nvPicPr", "cNvPr"]).and_then(|c| c.attr("descr")).unwrap_or("").to_string();
                     let id = cx.next_object_id();
-                    sheet.images.push(Image { id, anchor, data: data.into(), mime: mime_for(&target).to_string(), alt });
+                    let mut image = Image { id, anchor, data: data.into(), mime: mime_for(&target).to_string(), alt, source: None };
+                    if obj_el.name != "AlternateContent" {
+                        kept::attach_picture(&mut image, &craft_a.object, craft_a.client_data.as_ref(), obj);
+                        cx.shape_parts.push((id, part.to_string()));
+                    }
+                    sheet.images.push(image);
                 }
                 "graphicFrame" => {
                     let Some(gd) = obj.path(&["graphic", "graphicData"]) else { continue };
@@ -250,12 +258,23 @@ pub fn read_drawing(cx: &mut Ctx<'_>, part: &str, sheet: &mut Sheet) -> Result<(
                     }
                 }
                 "sp" | "cxnSp" => {
-                    if let Some(s) = read_shape(obj, anchor) {
-                        let id = cx.next_object_id();
-                        sheet.shapes.push(Shape { id, ..s });
+                    if let Some(mut s) = read_shape(obj, anchor) {
+                        if obj_el.name != "AlternateContent" {
+                            kept::attach(&mut s, &craft_a.object, craft_a.client_data.as_ref(), obj, vec![]);
+                        }
+                        s.id = cx.next_object_id();
+                        cx.shape_parts.push((s.id, part.to_string()));
+                        sheet.shapes.push(s);
                     }
                 }
-                "grpSp" => cx.warn(format!("grouped shapes are not supported and were skipped ({part}, object {n})")),
+                "grpSp" if obj_el.name != "AlternateContent" => {
+                    let (mut s, items) = kept::read_group(obj, anchor);
+                    kept::attach(&mut s, &craft_a.object, craft_a.client_data.as_ref(), obj, items);
+                    s.id = cx.next_object_id();
+                    cx.shape_parts.push((s.id, part.to_string()));
+                    sheet.shapes.push(s);
+                }
+                "grpSp" => cx.warn(format!("a shape group in an unsupported form was skipped ({part}, object {n})")),
                 _ => {}
             }
         }
@@ -323,20 +342,42 @@ fn read_shape(obj: &El, anchor: Anchor) -> Option<Shape> {
             format: Default::default(),
             rotation: 0.0,
             math: Default::default(),
+            source: None,
         });
     }
-    let fill = sp.child("solidFill").and_then(dml_color).unwrap_or_default();
-    let line = ln.and_then(|l| l.child("solidFill")).and_then(dml_color).unwrap_or_default();
+    // Colours the shape takes from its style (`xdr:style`) when it has none of its own: Excel's
+    // own shapes come that way. A style index of 0 is no fill or outline.
+    let style = |name: &str| obj.path(&["style", name]).filter(|r| r.attr("idx") != Some("0")).and_then(dml_color);
+    let own_fill = ["solidFill", "noFill", "gradFill", "blipFill", "pattFill", "grpFill"].iter().find_map(|n| sp.child(n));
+    let fill = match own_fill {
+        Some(f) if f.name == "solidFill" => dml_color(f),
+        // Drawn in the gradient's first colour.
+        Some(f) if f.name == "gradFill" => f.child("gsLst").and_then(|l| l.child("gs")).and_then(dml_color),
+        Some(_) => None,
+        None => style("fillRef"),
+    }
+    .unwrap_or_default();
+    let line = match ln.and_then(|l| ["solidFill", "noFill", "gradFill", "pattFill"].iter().find_map(|n| l.child(n))) {
+        Some(f) => (f.name == "solidFill").then(|| dml_color(f)).flatten(),
+        None => style("lnRef"),
+    }
+    .unwrap_or_default();
     let text = tb.map(|tb| if has_math { math_body_text(tb) } else { body_text(tb) }).unwrap_or_default();
     let mut format = read_text_format(obj.child("txBody"));
     format.no_line = ln.is_some_and(|l| l.child("noFill").is_some());
-    let rotation = sp
-        .child("xfrm")
-        .and_then(|x| x.attr("rot"))
+    if format.text_color.is_none() && !text.is_empty() {
+        format.text_color = obj.path(&["style", "fontRef"]).and_then(dml_color);
+    }
+    let rotation = rotation(sp.child("xfrm"));
+    Some(Shape { id: 0, kind, anchor, fill, line, text, format, rotation, math: Default::default(), source: None })
+}
+
+/// The turn of an `a:xfrm`, in degrees.
+fn rotation(xfrm: Option<&El>) -> f32 {
+    xfrm.and_then(|x| x.attr("rot"))
         .and_then(|r| r.parse::<f64>().ok())
         .filter(|r| r.is_finite())
-        .map_or(0.0, |r| ((r / 60000.0).rem_euclid(360.0)) as f32);
-    Some(Shape { id: 0, kind, anchor, fill, line, text, format, rotation, math: Default::default() })
+        .map_or(0.0, |r| ((r / 60000.0).rem_euclid(360.0)) as f32)
 }
 
 /// A shape's text formatting: vertical anchor (`a:bodyPr anchor`), the first paragraph's
@@ -644,15 +685,18 @@ pub enum Obj<'a> {
     Image(&'a Image, String),
     Chart(&'a gridcraft_model::Chart, String),
     Shape(&'a Shape),
+    /// A shape or picture written from the XML it was read with, at its present place.
+    Kept(&'a Anchor, kept::Kept),
     /// A slicer and its name in the file.
     Slicer(&'a gridcraft_model::Slicer, &'a str),
 }
 
 /// The drawing part for a sheet's objects (relationship ids already assigned).
-pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>]) -> String {
+pub fn write_drawing(sheet: &Sheet, theme: &Theme, mut objs: Vec<Obj<'_>>) -> String {
     let mut items = Vec::with_capacity(objs.len());
+    let first = kept::settle_ids(objs.iter_mut().filter_map(|o| if let Obj::Kept(_, k) = o { Some(k) } else { None }));
     for (i, o) in objs.iter().enumerate() {
-        let id = i + 2;
+        let id = i + first;
         match o {
             Obj::Image(img, rid) => {
                 let placement = to_placement(sheet, &img.anchor);
@@ -700,6 +744,7 @@ pub fn write_drawing(sheet: &Sheet, theme: &Theme, objs: &[Obj<'_>]) -> String {
                     items.push(CraftItem::Anchor(CraftAnchor { placement, object, client_data: None }));
                 }
             }
+            Obj::Kept(at, k) => items.push(CraftItem::Anchor(kept::anchor(to_placement(sheet, at), k))),
             Obj::Shape(sh) if sh.kind == ShapeKind::Equation => {
                 let placement = to_placement(sheet, &sh.anchor);
                 let mut xml = String::new();
@@ -736,7 +781,8 @@ fn write_plain_shape(s: &mut String, sh: &Shape, id: usize, theme: &Theme) {
         ShapeKind::Line | ShapeKind::Arrow => ("line", false),
         // Equations are written by `write_equation`; this arm keeps the match whole.
         ShapeKind::TextBox | ShapeKind::WordArt | ShapeKind::Equation => ("rect", true),
-        ShapeKind::Icon | ShapeKind::Ink => ("rect", false),
+        // A group without its source is never written (see `write_sheet_drawing_rel`).
+        ShapeKind::Icon | ShapeKind::Ink | ShapeKind::Group => ("rect", false),
     };
     let _ = write!(
         s,

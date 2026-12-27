@@ -128,10 +128,10 @@ pub fn print_range(sh: &Sheet) -> Option<RangeRef> {
     for c in &sh.charts {
         grow(&c.anchor);
     }
-    for i in &sh.images {
+    for i in sh.images.iter().filter(|i| !i.is_hidden()) {
         grow(&i.anchor);
     }
-    for s in &sh.shapes {
+    for s in sh.shapes.iter().filter(|s| !s.is_hidden()) {
         grow(&s.anchor);
     }
     // Printing starts at A1 like Excel when the data starts nearby? Excel prints from the first
