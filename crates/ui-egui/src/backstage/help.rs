@@ -70,6 +70,8 @@ pub(super) fn show(app: &mut SheetApp, ui: &mut Ui) {
         }
     });
     match ask {
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(Ask::Open(url)) if !url.starts_with("https:") && open_outside(&url) => {}
         Some(Ask::Open(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
         Some(Ask::Dialog(name)) => app.open_dialog(name, json!({})),
         None => {}
@@ -106,6 +108,30 @@ fn licences_folder() -> Option<std::path::PathBuf> {
             .find(|p| p.is_dir())
     });
     FOLDER.clone()
+}
+
+/// Opens an email address in the mail program, or a folder in the file manager: the browser is the
+/// wrong place for either, and everything `ctx.open_url` opens goes there. `false` when it can't.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_outside(target: &str) -> bool {
+    use std::process::{Command, Stdio};
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    match Command::new(program).arg(target).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(mut child) => {
+            let _ = std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(e) => {
+            log::warn!("can't open {target}: {e}");
+            false
+        }
+    }
 }
 
 /// `folder` as a `file:` address, for the system to open.
