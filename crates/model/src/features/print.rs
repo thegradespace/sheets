@@ -61,6 +61,16 @@ pub struct PrintSettings {
     /// out of a JSON workbook when Automatic, so files without it are written as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_page_number: Option<u32>,
+    /// Page Setup options GridCraft keeps for Excel and doesn't act on yet: how notes are printed
+    /// (`asDisplayed`, `atEnd`), how errors are (`blank`, `dash`, `NA`), Black and white, Draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell_comments: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub black_and_white: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
 }
 
 fn yes() -> bool {
@@ -196,6 +206,10 @@ impl Default for PrintSettings {
             hf_align_with_margins: true,
             page_order: PageOrder::DownThenOver,
             first_page_number: None,
+            cell_comments: None,
+            errors: None,
+            black_and_white: false,
+            draft: false,
         }
     }
 }

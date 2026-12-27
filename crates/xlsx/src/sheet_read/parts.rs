@@ -64,19 +64,31 @@ pub(super) fn from_craft_table(cx: &mut Ctx<'_>, t: &craft_xlsx::Table) -> Table
     }
 }
 
-pub(super) fn apply_craft_comments(comments: &craft_xlsx::Comments, sheet: &mut Sheet) {
+/// A note's text without the author's name Excel puts on its first line.
+pub(crate) fn note_text<'a>(author: &str, text: &'a str) -> &'a str {
+    let Some(rest) = text.strip_prefix(author).filter(|_| !author.is_empty()).and_then(|t| t.strip_prefix(':')) else { return text };
+    rest.strip_prefix('\n').unwrap_or(rest)
+}
+
+pub(super) fn apply_craft_comments(comments: &craft_xlsx::Comments, palette: &[u32], sheet: &mut Sheet) {
     for c in &comments.comments {
         let cell = CellRef::new(c.at.row, c.at.col);
         let author = comments.author(c).unwrap_or("").to_string();
-        let mut text = c.text.text.to_string();
-        if !author.is_empty()
-            && let Some(rest) = text.strip_prefix(&format!("{author}:"))
-        {
-            text = rest.strip_prefix('\n').unwrap_or(rest).to_string();
-        }
-        sheet
-            .comments
-            .insert(cell, Comment { author, text, replies: vec![], threaded: false, resolved: false, visible: false, dates: vec![], note_box: None });
+        let text = note_text(&author, &c.text.text).to_string();
+        let base = gridcraft_model::Font::default();
+        let runs = if c.text.runs.is_empty() {
+            vec![(c.text.text.to_string(), None)]
+        } else {
+            let font = |f: &craft_xlsx::Font| crate::rich::run_font(&super::from_craft_el(&f.to_el("rPr", true)), &base, palette);
+            c.text.runs.iter().map(|r| (r.text.clone(), r.font.as_ref().map(font))).collect()
+        };
+        let rich = Some(gridcraft_model::RichText::new(base, runs))
+            .filter(|r| *r.text() == *c.text.text && (r.is_formatted() || r.text() != text))
+            .map(std::sync::Arc::new);
+        sheet.comments.insert(
+            cell,
+            Comment { author, text, replies: vec![], threaded: false, resolved: false, visible: false, dates: vec![], note_box: None, rich },
+        );
     }
 }
 
@@ -193,7 +205,17 @@ pub(super) fn read_threaded(cx: &Ctx<'_>, x: &El, sheet: &mut Sheet) {
                 let dates = if date.is_empty() { vec![] } else { vec![date] };
                 sheet.comments.insert(
                     cell,
-                    Comment { author, text, replies: vec![], threaded: true, resolved: t.flag("done", false), visible: false, dates, note_box: None },
+                    Comment {
+                        author,
+                        text,
+                        replies: vec![],
+                        threaded: true,
+                        resolved: t.flag("done", false),
+                        visible: false,
+                        dates,
+                        note_box: None,
+                        rich: None,
+                    },
                 );
             }
         }

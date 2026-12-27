@@ -1456,3 +1456,39 @@ fn imported_xlsx_b5_envelope_uses_iso_b5_print_dimensions() {
     assert_eq!(pages, 1);
     assert!(contains(&pdf, "/MediaBox [0 0 498.9 708.66]"));
 }
+
+#[test]
+fn a_word_with_its_own_formatting_prints_with_it() {
+    use gridcraft_model::{Color, RichText};
+    let base = gridcraft_model::Font::default();
+    let red = gridcraft_model::Font { color: Color::rgb(255, 0, 0), size: 20.0, ..base.clone() };
+    let runs = || vec![("Our\n".to_string(), None), ("red".to_string(), Some(red.clone())), (" word".to_string(), None)];
+    for wrap in [false, true] {
+        let mut s = s();
+        s.execute("cell.set", json!({"cell": "A1", "input": "x"})).unwrap();
+        s.execute("home.wrapText", json!({"range": "A1", "on": wrap})).unwrap();
+        let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+        let sheet = wb.sheet_mut(0).unwrap();
+        let mut cell = sheet.cell(CellRef::new(0, 0)).unwrap().clone();
+        cell.value = Value::text("Our\nred word");
+        cell.rich = Some(std::sync::Arc::new(RichText::new(base.clone(), runs())));
+        sheet.set_cell(CellRef::new(0, 0), cell.clone());
+        assert!(contains(&pdf_of(&mut s, json!({})).0, "1 0 0 rg"), "wrap {wrap}: the word is red");
+        // Other words in the cell: the formatting is no longer theirs.
+        cell.value = Value::text("Something else");
+        let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+        wb.sheet_mut(0).unwrap().set_cell(CellRef::new(0, 0), cell);
+        assert!(!contains(&pdf_of(&mut s, json!({})).0, "1 0 0 rg"));
+    }
+}
+
+#[test]
+fn a_line_of_formatted_text_is_cut_where_its_parts_meet() {
+    let base = gridcraft_model::Font::default();
+    let part = |end| text::Piece::new(end, &base, 1.0, [0, 0, 0]);
+    let parts = [part(4), part(9), part(12)];
+    let words = |from, to| text::cut("one two three", &parts, from, to).into_iter().map(|(t, _)| t.to_string()).collect::<Vec<_>>();
+    assert_eq!(words(0, 12), ["one ", "two t", "hre"]);
+    assert_eq!(words(2, 6), ["e ", "tw"]);
+    assert_eq!(words(4, 9), ["two t"]);
+}

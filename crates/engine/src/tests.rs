@@ -6460,6 +6460,7 @@ fn filtered_copy_with_many_runs_moves_notes_and_merges_with_their_rows() {
             visible: false,
             dates: vec![],
             note_box: None,
+            rich: None,
         };
         sh.comments.insert(CellRef::new(r - 1, 0), note);
     }

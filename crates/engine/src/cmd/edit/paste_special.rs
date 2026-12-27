@@ -285,6 +285,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                                 new.formula = shift(&sc_cell);
                                 new.value = if new.formula.is_some() { Value::Empty } else { sc_cell.value.clone() };
                                 new.py = moved_py(&sc_cell)?;
+                                new.rich = sc_cell.rich.clone();
                                 let st = map_style(sc_cell.style, &mut cx.wb);
                                 new.style = if what == What::AllExceptBorders {
                                     let borders = cx.wb.styles.get(old.style).borders;

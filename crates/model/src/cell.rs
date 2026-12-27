@@ -7,6 +7,7 @@ use gridcraft_formula::Expr;
 use serde::{Deserialize, Serialize};
 
 use crate::python::PyCode;
+use crate::rich::RichText;
 use crate::style::StyleId;
 
 /// A parsed formula. `text` is the canonical formula text without the leading `=`.
@@ -98,18 +99,22 @@ pub struct Cell {
     /// Python code, for a Python cell (which has no formula).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub py: Option<Arc<PyCode>>,
+    /// Formatting of parts of the text. Read it with [`Cell::rich_text`], which ignores it once
+    /// the text is no longer the one it was made for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich: Option<Arc<RichText>>,
 }
 
 impl Cell {
     pub fn value(v: Value) -> Cell {
-        Cell { value: v, formula: None, style: StyleId::DEFAULT, py: None }
+        Cell { value: v, formula: None, style: StyleId::DEFAULT, py: None, rich: None }
     }
     pub fn formula(f: Formula) -> Cell {
-        Cell { value: Value::Empty, formula: Some(Arc::new(f)), style: StyleId::DEFAULT, py: None }
+        Cell { value: Value::Empty, formula: Some(Arc::new(f)), style: StyleId::DEFAULT, py: None, rich: None }
     }
     /// A value cell with this style.
     pub fn styled(v: Value, style: StyleId) -> Cell {
-        Cell { value: v, formula: None, style, py: None }
+        Cell { value: v, formula: None, style, py: None, rich: None }
     }
     /// No value, no formula, no Python code and the default style: storing it is pointless.
     pub fn is_blank(&self) -> bool {
@@ -124,6 +129,12 @@ impl Cell {
         self.value = Value::Empty;
         self.formula = None;
         self.py = None;
+        self.rich = None;
+    }
+    /// The formatting inside `text`, when this cell is a constant that still holds the text the
+    /// formatting was made for.
+    pub fn rich_text(&self, text: &str) -> Option<&RichText> {
+        self.rich.as_deref().filter(|r| self.formula.is_none() && self.py.is_none() && r.text() == text)
     }
     /// What the formula bar shows: a formula, a Python cell's code, or the value.
     pub fn input_text(&self) -> String {

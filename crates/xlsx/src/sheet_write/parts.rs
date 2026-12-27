@@ -299,7 +299,13 @@ pub(super) fn comments_xml(sheet: &Sheet, ids: &BTreeMap<CellRef, Vec<String>>) 
             Some(id) => format!(" shapeId=\"0\" xr:uid=\"{id}\""),
             None => String::new(),
         };
-        let _ = write!(s, "<comment ref=\"{}\" authorId=\"{aid}\"{link}><text><r>{}</r></text></comment>", cell.a1(), crate::xml::t_el(&text));
+        // The note as it was read, while nobody has changed its words.
+        let kept = c.rich.as_ref().filter(|r| link.is_empty() && c.replies.is_empty() && crate::sheet_read::note_text(&c.author, r.text()) == c.text);
+        let body = match kept {
+            Some(r) => crate::rich::runs_xml(r, &gridcraft_model::Font::default(), ""),
+            None => format!("<r>{}</r>", crate::xml::t_el(&text)),
+        };
+        let _ = write!(s, "<comment ref=\"{}\" authorId=\"{aid}\"{link}><text>{body}</text></comment>", cell.a1());
     }
     s.push_str("</commentList></comments>");
     s

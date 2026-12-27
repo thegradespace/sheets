@@ -138,7 +138,7 @@ fn csv_dates(s: &mut Session, p: &Json) -> Result<Json> {
             let plain = cx.wb.styles.get(style).num_fmt.as_str() == "General";
             let style = if plain { cx.wb.styles.derive(style, |st| st.num_fmt = format) } else { style };
             if let Some(sh) = cx.wb.sheet_mut(0) {
-                sh.cells.set(at, Cell { value, formula: None, style, py: None });
+                sh.cells.set(at, Cell { value, formula: None, style, py: None, rich: None });
             }
             cx.changed.push((0, at));
         }

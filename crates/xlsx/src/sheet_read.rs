@@ -12,8 +12,8 @@ use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRe
 use gridcraft_formula::Expr;
 use gridcraft_model::{
     AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, EditRange, ErrorStyle, FilterCriterion, Formula, Hyperlink, LineInfo,
-    NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, Sheet, SheetProtection, Sparkline, SparklineKind, Style, Table, TableColumn, TotalsFn,
-    Validation, ValidationKind, XmlColumnPr,
+    NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, RichText, Sheet, SheetProtection, Sparkline, SparklineKind, Style, StyleId, Table,
+    TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
 };
 
 use crate::IoError;
@@ -27,6 +27,7 @@ use crate::xml::{self, El};
 mod parts;
 mod rules;
 
+pub(crate) use parts::note_text;
 pub use parts::read_autofilter;
 use parts::read_threaded;
 use rules::{read_cf, read_validation, read_x14_cf};
@@ -409,7 +410,7 @@ fn read_sheet_notes_and_tables(cx: &mut Ctx<'_>, sp: &CraftSheetPart, rels: &[Re
         sheet.tables.push(model);
     }
     if let Some(comments) = cx.pkg.craft_mut().comments(sp).map_err(craft_error)? {
-        parts::apply_craft_comments(&comments, sheet);
+        parts::apply_craft_comments(&comments, &cx.palette, sheet);
     }
     for rel in rels.iter().filter(|r| r.kind == "threadedComment") {
         if let Some(x) = cx.optional_xml(&rel.target)? {
@@ -573,6 +574,11 @@ fn apply_craft_print(print: &craft_xlsx::Print, fit_to_page: bool, sheet: &mut S
         }
         sheet.print.page_order = ps.page_order.as_deref().and_then(PageOrder::parse).unwrap_or_default();
         sheet.print.first_page_number = if ps.use_first_page_number.unwrap_or(false) { ps.first_page_number } else { None };
+        let known = |v: &Option<String>, values: &[&str]| v.clone().filter(|v| values.contains(&v.as_str()));
+        sheet.print.cell_comments = known(&ps.cell_comments, &["asDisplayed", "atEnd"]);
+        sheet.print.errors = known(&ps.errors, &["blank", "dash", "NA"]);
+        sheet.print.black_and_white = ps.black_and_white.unwrap_or(false);
+        sheet.print.draft = ps.draft.unwrap_or(false);
         if let Some(p) = ps.paper_size.and_then(paper_name) {
             sheet.print.paper = p.to_string();
         }
@@ -759,8 +765,33 @@ fn read_craft_row(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, row: &
     Ok(())
 }
 
+/// The formatting inside a cell's text. A shared string's is made once per cell format using it.
+fn cell_rich_text(cx: &mut Ctx<'_>, value: &CraftValue, style: StyleId) -> Option<Arc<RichText>> {
+    match value {
+        CraftValue::Shared(i) => {
+            let item = cx.sst_runs.get(i)?;
+            if let Some(rich) = cx.rich.get(&(*i, style)) {
+                return Some(rich.clone());
+            }
+            let rich = Arc::new(crate::rich::read(item, &cx.styles.get(style).font, &cx.palette));
+            cx.rich.insert((*i, style), rich.clone());
+            Some(rich)
+        }
+        CraftValue::Inline(s) if s.runs.iter().any(|r| r.font.is_some()) => {
+            let base = &cx.styles.get(style).font;
+            let runs = s.runs.iter().map(|r| {
+                let font = r.font.as_ref().map(|f| crate::rich::run_font(&from_craft_el(&f.to_el("rPr", true)), base, &cx.palette));
+                (r.text.clone(), font)
+            });
+            Some(Arc::new(RichText::new(base.clone(), runs.collect())))
+        }
+        _ => None,
+    }
+}
+
 fn read_craft_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &craft_xlsx::Cell, pos: CellRef) {
     let style = cx.style((c.style != 0).then_some(c.style));
+    let rich = cell_rich_text(cx, &c.value, style);
     let value = match &c.value {
         CraftValue::Empty => Value::Empty,
         CraftValue::Shared(i) => match cx.sst.get(*i as usize) {
@@ -846,7 +877,7 @@ fn read_craft_cell(cx: &mut Ctx<'_>, sheet: &mut Sheet, st: &mut RowState, c: &c
     {
         sheet.spill_ranges.insert(pos, *r);
     }
-    sheet.cells.set(pos, Cell { value, formula: formula.map(Arc::new), style, py });
+    sheet.cells.set(pos, Cell { value, formula: formula.map(Arc::new), style, py, rich });
 }
 
 fn read_craft_formula(cx: &mut Ctx<'_>, st: &mut RowState, f: &CraftFormula, pos: CellRef, dynamic: bool) -> Option<Formula> {
@@ -1108,6 +1139,8 @@ mod tests {
             pkg,
             report: Default::default(),
             sst: vec![],
+            sst_runs: Default::default(),
+            rich: Default::default(),
             phonetics: vec![],
             xf_map: vec![],
             dxfs: vec![],

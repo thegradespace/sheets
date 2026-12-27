@@ -1,7 +1,9 @@
 use super::draw::{Block, Look, rgb_of};
+use gridcraft_model::VertAlign;
+
 use super::{
-    Baseline, CellRef, Color, Font, HAlign, MAX_COLS, Page, Point, RangeRef, ReadingOrder, Sheet, Style, StyleTable, TextDirection, Underline,
-    VAlign, Value,
+    Baseline, CellRef, Color, Font, HAlign, MAX_COLS, Page, Point, RangeRef, ReadingOrder, Rgb, Sheet, Style, StyleTable, TextDirection, Underline,
+    VAlign, Value, Workbook,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -148,7 +150,101 @@ fn break_measured_word(word: &str, fits: &impl Fn(&str) -> bool, direction: Text
 }
 
 fn font_for(style: &Style) -> Font {
-    Font::styled(Font::family_for(&style.font.name), style.font.bold, style.font.italic)
+    face(&style.font)
+}
+
+fn face(f: &gridcraft_model::Font) -> Font {
+    Font::styled(Font::family_for(&f.name), f.bold, f.italic)
+}
+
+/// A stretch of a cell's text drawn in one font, ending at byte `end` of the text.
+pub(super) struct Piece {
+    end: usize,
+    font: Font,
+    size: f32,
+    /// How far the baseline is above the line's (superscript), or below it (subscript).
+    rise: f32,
+    color: Rgb,
+    underline: Underline,
+    strike: bool,
+}
+
+impl Piece {
+    pub(super) fn new(end: usize, f: &gridcraft_model::Font, scale: f32, color: Rgb) -> Piece {
+        let full = f.size.clamp(1.0, 409.0) * scale;
+        let (size, rise) = match f.vert {
+            VertAlign::Baseline => (full, 0.0),
+            VertAlign::Superscript => (full * 0.65, full * 0.33),
+            VertAlign::Subscript => (full * 0.65, full * -0.12),
+        };
+        Piece { end, font: face(f), size, rise, color, underline: f.underline, strike: f.strike }
+    }
+}
+
+/// The pieces of a cell whose text has formatting inside it; empty for any other cell.
+fn pieces(wb: &Workbook, cell: Option<&gridcraft_model::Cell>, text: &str, font: &gridcraft_model::Font, scale: f32, color: Rgb) -> Vec<Piece> {
+    let Some(rich) = cell.and_then(|x| x.rich_text(text)) else { return Vec::new() };
+    let mut end = 0;
+    rich.parts(font)
+        .into_iter()
+        .map(|(part, own)| {
+            end += part.len();
+            match own {
+                Some(f) if f.color != font.color => Piece::new(end, &f, scale, rgb_of(f.color, wb).unwrap_or([0, 0, 0])),
+                Some(f) => Piece::new(end, &f, scale, color),
+                None => Piece::new(end, font, scale, color),
+            }
+        })
+        .collect()
+}
+
+/// The parts of `text[from..to]` with the piece each is drawn as.
+pub(super) fn cut<'a>(text: &'a str, pieces: &'a [Piece], from: usize, to: usize) -> Vec<(&'a str, &'a Piece)> {
+    let mut at = from;
+    let mut out = Vec::new();
+    for piece in pieces {
+        let end = piece.end.min(to);
+        if end > at {
+            out.extend(text.get(at..end).map(|t| (t, piece)));
+            at = end;
+        }
+    }
+    out
+}
+
+fn pieces_width(parts: &[(&str, &Piece)], direction: TextDirection) -> f32 {
+    parts.iter().map(|(t, p)| gridcraft_pdf::text_width_with_direction(p.font, p.size, t, direction)).sum()
+}
+
+/// Draws one line, piece after piece, from its baseline's left end.
+fn draw_pieces(pg: &mut Page, start: Point, drawn: &[(&str, &Piece)], direction: TextDirection) {
+    let mut x = start.x;
+    for (text, piece) in drawn {
+        let Piece { font, size, rise, color, underline, strike, .. } = **piece;
+        let w = gridcraft_pdf::text_width_with_direction(font, size, text, direction);
+        let y = start.y - rise;
+        pg.text_with_direction(Point::new(x, y), size, font, color, text, direction);
+        let line = (size * 0.06).max(0.2);
+        if underline != Underline::None {
+            pg.stroke_line(x, y + size * 0.12, x + w, y + size * 0.12, line, color);
+        }
+        if matches!(underline, Underline::Double | Underline::DoubleAccounting) {
+            pg.stroke_line(x, y + size * 0.24, x + w, y + size * 0.24, line, color);
+        }
+        if strike {
+            pg.stroke_line(x, y - size * 0.3, x + w, y - size * 0.3, line, color);
+        }
+        x += w;
+    }
+}
+
+/// The width of a cell's text on one line.
+fn drawn_width(font: Font, size: f32, text: &str, parts: &[Piece], direction: TextDirection) -> f32 {
+    if parts.is_empty() {
+        gridcraft_pdf::text_width_with_direction(font, size, text, direction)
+    } else {
+        pieces_width(&cut(text, parts, 0, text.len()), direction)
+    }
 }
 
 fn text_direction(order: ReadingOrder) -> TextDirection {
@@ -275,17 +371,30 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         // The look's code, which a conditional format can override (#1163).
         crate::display::value_text_as(wb, &v, code)
     };
+    // Upright, left-to-right text is drawn with the formatting inside it.
+    let direction = text_direction(st.align.reading_order.unwrap_or_default()).resolve(&text);
+    let mut parts = if st.align.rotation == 0 && direction != TextDirection::RightToLeft {
+        pieces(wb, sh.cell(c), &text, &st.font, b.scale, color)
+    } else {
+        Vec::new()
+    };
     if !wrap {
         text = text.replace(['\n', '\r'], " ");
     }
     if text.is_empty() {
         return;
     }
-    let direction = text_direction(st.align.reading_order.unwrap_or_default()).resolve(&text);
-    let mut tw = gridcraft_pdf::text_width_with_direction(font, size, &text, direction);
+    let mut tw = drawn_width(font, size, &text, &parts, direction);
+    // Lines are broken by the cell's own font: allow for parts that are wider than it.
+    let widen = (tw / gridcraft_pdf::text_width_with_direction(font, size, &text, direction).max(0.1)).max(1.0);
     if st.align.shrink && !wrap && tw > avail && tw > 0.0 {
-        size = (size * avail / tw).max(1.0);
-        tw = gridcraft_pdf::text_width_with_direction(font, size, &text, direction);
+        let smaller = (size * avail / tw).max(1.0);
+        for part in &mut parts {
+            part.size *= smaller / size;
+            part.rise *= smaller / size;
+        }
+        size = smaller;
+        tw = drawn_width(font, size, &text, &parts, direction);
     }
     if is_num && !wrap && tw > avail + 0.01 && !sh.show_formulas {
         let hash = gridcraft_pdf::text_width(font, size, "#").max(0.1);
@@ -297,11 +406,13 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
     let rotated = rot != 0 && rot != 255;
     // Rotated text wraps along its own direction: upright (±90°) text to the row height.
     let lines: Vec<TextLine> = match (wrap, rotated) {
-        (true, false) => wrap_lines(&text, font, size, avail.max(size), direction),
+        (true, false) => wrap_lines(&text, font, size, avail.max(size) / widen, direction),
         (true, true) if rot.abs() == 90 => wrap_lines(&text, font, size, (h - 2.0 * pad).max(size), direction),
         (true, true) => vec![TextLine { text: text.lines().next().unwrap_or_default().to_string(), direction }],
-        (false, _) => vec![TextLine { text, direction }],
+        (false, _) => vec![TextLine { text: text.clone(), direction }],
     };
+    // The tallest part sets the height of every line.
+    let size = parts.iter().map(|p| p.size).fold(size, f32::max);
     let extents = lines
         .iter()
         .filter_map(|line| pg.text_vertical_extents_with_direction(font, size, &line.text, line.direction))
@@ -374,8 +485,17 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         pg.restore();
         return;
     }
+    if parts.is_empty() {
+        let whole = Piece { end: text.len(), font, size, rise: 0.0, color, underline: st.font.underline, strike: st.font.strike };
+        parts.push(whole);
+    }
+    let mut at = 0;
     for (i, line) in lines.iter().enumerate() {
-        let lw = gridcraft_pdf::text_width_with_direction(font, size, &line.text, line.direction);
+        // Where the line is in the text: wrapping only drops the spaces and breaks between lines.
+        let from = text.get(at..).and_then(|rest| rest.find(line.text.as_str())).map_or(at, |n| at + n);
+        at = from + line.text.len();
+        let drawn = cut(&text, &parts, from, at);
+        let lw = pieces_width(&drawn, line.direction);
         let lx = match h_align {
             HAlign::Right => x + w - pad - lw - indent,
             HAlign::Center => x + (w + across - lw) / 2.0,
@@ -385,18 +505,7 @@ pub(super) fn draw_text(pg: &mut Page, b: &Block, placement: TextPlacement<'_>) 
         if ly - size > y + h || ly < y - line_h {
             continue;
         }
-        let lx = b.text_x(lx, lw);
-        pg.text_with_direction(Point::new(lx, ly), size, font, color, &line.text, line.direction);
-        if st.font.underline != Underline::None {
-            let uw = (size * 0.06).max(0.2);
-            pg.stroke_line(lx, ly + size * 0.12, lx + lw, ly + size * 0.12, uw, color);
-            if matches!(st.font.underline, Underline::Double | Underline::DoubleAccounting) {
-                pg.stroke_line(lx, ly + size * 0.24, lx + lw, ly + size * 0.24, uw, color);
-            }
-        }
-        if st.font.strike {
-            pg.stroke_line(lx, ly - size * 0.3, lx + lw, ly - size * 0.3, (size * 0.06).max(0.2), color);
-        }
+        draw_pieces(pg, Point::new(b.text_x(lx, lw), ly), &drawn, line.direction);
     }
     pg.restore();
 }

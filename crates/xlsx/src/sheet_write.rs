@@ -337,6 +337,7 @@ fn build_craft_view(sheet: &Sheet, selected: bool) -> CraftSheetView {
 }
 
 struct CellWriteInput<'a> {
+    workbook: &'a Workbook,
     reference: CellRef,
     cell: Option<&'a Cell>,
     picture: Option<&'a std::sync::Arc<gridcraft_model::CellPicture>>,
@@ -537,6 +538,10 @@ fn build_sheet_printing<'a>(sheet: &'a Sheet, print: &mut CraftPrint, rels: &mut
         fit_to_width: p.fit_to.map(|(w, _)| u32::from(w)),
         fit_to_height: p.fit_to.map(|(_, h)| u32::from(h)),
         page_order: (p.page_order != PageOrder::DownThenOver).then(|| p.page_order.id().to_string()),
+        cell_comments: p.cell_comments.clone(),
+        errors: p.errors.clone(),
+        black_and_white: p.black_and_white.then_some(true),
+        draft: p.draft.then_some(true),
         orientation: Some(if p.orientation == Orientation::Landscape { "landscape" } else { "portrait" }.to_string()),
         use_first_page_number: p.first_page_number.map(|_| true),
         rel_id: kept.page_setup_id().map(str::to_string),
@@ -743,6 +748,7 @@ fn build_craft_rows(data: SheetCellData<'_>, sid: &dyn Fn(gridcraft_model::Style
             }
             craft_cells.push(build_craft_cell(
                 CellWriteInput {
+                    workbook,
                     reference: cell_ref,
                     cell,
                     picture: sheet.cell_pictures.get(&cell_ref),
@@ -770,7 +776,7 @@ fn build_craft_rows(data: SheetCellData<'_>, sid: &dyn Fn(gridcraft_model::Style
 }
 
 fn build_craft_cell(input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_model::StyleId) -> u32, out: &mut Out) -> CraftCell {
-    let CellWriteInput { reference: c, cell, picture, header_override: ov, spill_value: extra, dynamic_range: dynamic } = input;
+    let CellWriteInput { workbook, reference: c, cell, picture, header_override: ov, spill_value: extra, dynamic_range: dynamic } = input;
     let style = cell.map(|x| sid(x.style)).unwrap_or(0);
     let at = to_craft_cell_ref(c);
     if let Some(picture) = picture {
@@ -841,7 +847,10 @@ fn build_craft_cell(input: CellWriteInput<'_>, sid: &dyn Fn(gridcraft_model::Sty
         Value::Empty | Value::Array(_) => CraftValue::Empty,
         Value::Number(n) => CraftValue::Number(*n),
         Value::Text(t) if extra.is_some() => CraftValue::Text(t.as_ref().into()),
-        Value::Text(t) => CraftValue::Shared(out.sst.index(t)),
+        Value::Text(t) => CraftValue::Shared(match cell.and_then(|x| Some((x.rich_text(t)?, x.style))) {
+            Some((rich, style)) => out.sst.rich_index(t, crate::rich::runs_xml(rich, &workbook.styles.get(style).font, &workbook.theme.minor_font)),
+            None => out.sst.index(t),
+        }),
         Value::Bool(b) => CraftValue::Bool(*b),
         Value::Error(e) => CraftValue::Error(to_craft_error(*e)),
     };

@@ -18,6 +18,10 @@ pub struct Ctx<'a> {
     pub pkg: Package<'a>,
     pub report: ReadReport,
     pub sst: Vec<Arc<str>>,
+    /// The shared strings that have formatting inside them, by index.
+    pub sst_runs: std::collections::HashMap<u32, crate::xml::El>,
+    /// Those strings' formatting on each cell format that shows them.
+    pub rich: std::collections::HashMap<(u32, StyleId), Arc<gridcraft_model::RichText>>,
     /// Phonetic (furigana) data of the shared strings, one entry per base text.
     pub phonetics: Vec<PhoneticString>,
     /// Cell format index → model style.
@@ -186,6 +190,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                 let mut sst = Vec::new();
                 let mut phonetics = Vec::new();
                 let mut dropped = 0usize;
+                let mut formatted = std::collections::HashMap::new();
                 let res = xml::parse_streaming(&b, &["si"], &mut |si| {
                     if sst.len() >= MAX_STRINGS {
                         return Err(IoError::TooLarge(format!("the workbook has more than {MAX_STRINGS} shared strings")));
@@ -196,6 +201,11 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     dropped += raw.saturating_sub(runs.len());
                     if !runs.is_empty() || props.is_some() {
                         phonetics.push(PhoneticString { text: text.clone(), runs, props });
+                    }
+                    if si.kids("r").any(|r| r.child("rPr").is_some())
+                        && let Ok(i) = u32::try_from(sst.len())
+                    {
+                        formatted.insert(i, si);
                     }
                     sst.push(Arc::from(text));
                     Ok(())
@@ -209,6 +219,7 @@ fn read_shared_strings(cx: &mut Ctx<'_>, wb_rels: &[Rel]) -> Result<(), IoError>
                     cx.warn(format!("shared strings: {dropped} phonetic runs were dropped (bad sb/eb or no reading)"));
                 }
                 cx.sst = sst;
+                cx.sst_runs = formatted;
                 cx.keep_phonetics(phonetics);
             }
             None => cx.warn(format!("missing part {}", r.target)),
@@ -332,6 +343,8 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         pkg,
         report: ReadReport::default(),
         sst: vec![],
+        sst_runs: Default::default(),
+        rich: Default::default(),
         phonetics: vec![],
         xf_map: vec![],
         dxfs: vec![],

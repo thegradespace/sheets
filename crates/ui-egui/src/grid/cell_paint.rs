@@ -1,3 +1,5 @@
+use gridcraft_engine::model::VertAlign;
+
 use super::geo::Geo;
 use super::{
     BorderLine, BorderStyle, CellRef, CfCache, CfLook, Color, Color32, FontId, HAlign, MAX_COLS, Painter, PatternType, Pos2, RangeRef, Rect, Sheet,
@@ -238,6 +240,62 @@ pub(super) fn cell_job(text: String, font: FontId, color: Color32, wrap: f32, sl
         section.format.italics = slant;
     }
     job
+}
+
+/// A part of a cell's text and how it is drawn.
+pub(super) struct TextPart {
+    text: String,
+    format: egui::TextFormat,
+}
+
+/// The parts of a cell whose text has formatting inside it, at zoom `z`; `font` is the cell's font
+/// now and `color` its text colour.
+pub(super) fn text_parts(
+    rich: &gridcraft_engine::model::RichText,
+    font: &gridcraft_engine::model::Font,
+    color: Color32,
+    wb: &Workbook,
+    z: f32,
+) -> Vec<TextPart> {
+    rich.parts(font)
+        .into_iter()
+        .map(|(text, own)| {
+            let f = own.as_ref().unwrap_or(font);
+            let color = if own.is_none() || f.color == font.color { color } else { col32(f.color, wb, Color32::BLACK) };
+            let small = f.vert != VertAlign::Baseline;
+            let size = f.size * 96.0 / 72.0 * z * if small { 0.65 } else { 1.0 };
+            let line = |on: bool| if on { Stroke::new((size / 16.0).max(1.0), color) } else { Stroke::NONE };
+            let format = egui::TextFormat {
+                font_id: FontId::new(size, theme::cell_family(&f.name, f.bold, f.italic)),
+                color,
+                italics: f.italic && crate::fonts::is_slanted(&f.name, f.bold),
+                underline: line(f.underline != Underline::None),
+                strikethrough: line(f.strike),
+                valign: if f.vert == VertAlign::Superscript { egui::Align::TOP } else { egui::Align::BOTTOM },
+                ..Default::default()
+            };
+            TextPart { text: text.to_string(), format }
+        })
+        .collect()
+}
+
+/// [`cell_job`] for a cell with formatting inside its text. `breaks` keeps its line breaks, and
+/// `scale` shrinks every part alike (Shrink to fit). `None` for a cell without such parts.
+pub(super) fn parts_job(parts: &[TextPart], wrap: f32, breaks: bool, scale: f32) -> Option<egui::text::LayoutJob> {
+    if parts.is_empty() {
+        return None;
+    }
+    let mut job = egui::text::LayoutJob { wrap: egui::text::TextWrapping::wrap_at_width(wrap), ..Default::default() };
+    for part in parts {
+        let mut format = part.format.clone();
+        format.font_id.size *= scale;
+        if breaks {
+            job.append(&part.text, 0.0, format);
+        } else {
+            job.append(&part.text.replace(['\n', '\r'], ""), 0.0, format);
+        }
+    }
+    Some(job)
 }
 
 /// Paints one cell's text; `bold_dx` > 0 paints it again that far right, to thicken a bold cell

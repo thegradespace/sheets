@@ -249,6 +249,11 @@ impl CellStore {
                             expr.walk(&mut |_| bytes = bytes.saturating_add(size_of::<gridcraft_formula::Expr>()));
                         }
                     }
+                    if let Some(rich) = &cell.rich
+                        && !next_cell.and_then(|c| c.rich.as_ref()).is_some_and(|r| Arc::ptr_eq(r, rich))
+                    {
+                        bytes = bytes.saturating_add(rich.size());
+                    }
                     match &cell.value {
                         gridcraft_core::Value::Text(text)
                             if !next_cell.and_then(|c| c.value.as_text()).is_some_and(|t| std::ptr::eq(t, text.as_ref())) =>

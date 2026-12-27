@@ -87,8 +87,11 @@ impl Rels {
 /// Shared string table being built.
 #[derive(Default)]
 pub struct Sst {
-    list: Vec<String>,
+    /// Each string's text and, when parts of it are formatted, its runs as XML.
+    list: Vec<(String, Option<String>)>,
     map: HashMap<String, u32>,
+    /// Formatted strings by their runs' XML.
+    rich: HashMap<String, u32>,
     pub count: u64,
 }
 
@@ -99,8 +102,19 @@ impl Sst {
             return i;
         }
         let i = self.list.len() as u32;
-        self.list.push(s.to_string());
+        self.list.push((s.to_string(), None));
         self.map.insert(s.to_string(), i);
+        i
+    }
+    /// A string with formatting inside it; `runs` is its `<r>` elements.
+    pub fn rich_index(&mut self, s: &str, runs: String) -> u32 {
+        self.count += 1;
+        if let Some(&i) = self.rich.get(&runs) {
+            return i;
+        }
+        let i = self.list.len() as u32;
+        self.list.push((s.to_string(), Some(runs.clone())));
+        self.rich.insert(runs, i);
         i
     }
 }
@@ -394,8 +408,9 @@ pub fn write_xlsx_named_with(wb: &Workbook, kind: XlsxKind, book_name: Option<&s
     // the runs of the entry with that text are written next to it (`Workbook::phonetics`).
     let phonetics: HashMap<&str, &PhoneticString> = wb.phonetics.iter().map(|p| (p.text.as_str(), p)).collect();
     let mut sst = format!("{XML_DECL}<sst xmlns=\"{NS_MAIN}\" count=\"{}\" uniqueCount=\"{}\">", out.sst.count, out.sst.list.len());
-    for t in &out.sst.list {
-        let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(t, phonetics.get(t.as_str()).copied()));
+    for (t, runs) in &out.sst.list {
+        let base = runs.clone().unwrap_or_else(|| crate::xml::t_el(t));
+        let _ = write!(sst, "<si>{}</si>", crate::xml::si_body(base, t, phonetics.get(t.as_str()).copied()));
     }
     sst.push_str("</sst>");
     out.part("xl/sharedStrings.xml", Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"), sst.into_bytes());

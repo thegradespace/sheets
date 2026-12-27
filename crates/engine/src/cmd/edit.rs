@@ -341,6 +341,7 @@ fn clear(s: &mut Session, p: &Json, what: &str) -> Result<Json> {
                     }
                     "formats" => {
                         cell.style = StyleId::DEFAULT;
+                        cell.rich = None;
                         sh.cells.set(c, cell);
                     }
                     _ => {}

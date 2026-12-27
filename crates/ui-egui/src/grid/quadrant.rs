@@ -1,7 +1,7 @@
 use super::active_row::paint_active_row;
 use super::cell_paint::{
-    Look, MergedArea, cell_job, cell_text_y, center_across_end, col32, display_text, galley_baseline_bounds, look, merged_edges, paint_border,
-    paint_cell_galley, paint_cf_icon, painted_halign, rotated_text_pos, shrink_font, wrapped_cell_text_y,
+    Look, MergedArea, TextPart, cell_job, cell_text_y, center_across_end, col32, display_text, galley_baseline_bounds, look, merged_edges,
+    paint_border, paint_cell_galley, paint_cf_icon, painted_halign, parts_job, rotated_text_pos, shrink_font, text_parts, wrapped_cell_text_y,
 };
 use super::geo::Geo;
 use super::tables::{filter_button_rect, paint_filter_button};
@@ -384,6 +384,9 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         return;
     }
     let color = ncolor.unwrap_or(lk.text_color);
+    // Formatting inside the text applies while the cell shows that text as it is.
+    let parts = sh.cell(c).and_then(|cell| cell.rich_text(&text)).map(|rich| text_parts(rich, &st.font, color, wb, z)).unwrap_or_default();
+    let bold_dx = |size: f32| if !parts.is_empty() { 0.0 } else { bold_dx(size) };
     let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
     let halign = match st.align.h {
         HAlign::General => match v {
@@ -401,7 +404,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     // Rotated text wraps along its own direction (below), not across the column width.
     if !rotated && (st.align.wrap || st.align.h == HAlign::Justify) {
         let wrap_w = (rect.width() - 2.0 * pad - indent).max(4.0);
-        let mut job = cell_job(text.clone(), font.clone(), color, wrap_w, slant);
+        let mut job = parts_job(&parts, wrap_w, true, 1.0).unwrap_or_else(|| cell_job(text.clone(), font.clone(), color, wrap_w, slant));
         job.direction = direction;
         job.halign_min_is_start = false;
         job.halign = match painted_halign(halign, geo.rtl) {
@@ -431,14 +434,15 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         .then(|| shrink_font(p, &first_line, &font, avail_w - 2.0 * pad - indent))
         .flatten();
     let shrunk = small.is_some();
+    let scale = small.as_ref().map_or(1.0, |f| f.size / font.size.max(0.1));
     let font = small.unwrap_or(font);
-    let layout = |text: String| {
-        let mut job = cell_job(text, font.clone(), color, f32::INFINITY, slant);
+    let plain = |text: String| cell_job(text, font.clone(), color, f32::INFINITY, slant);
+    let lay = |mut job: egui::text::LayoutJob| {
         job.direction = direction;
         job.halign_min_is_start = false;
         p.layout_job(job)
     };
-    let mut galley = layout(first_line.clone());
+    let mut galley = lay(parts_job(&parts, f32::INFINITY, false, scale).unwrap_or_else(|| plain(first_line.clone())));
     let mut w = galley.size().x;
     // Numbers and dates never overflow: they show #### when too narrow.
     let hashed = !shrunk && (numeric || matches!(v, Value::Number(_))) && w > avail_w - 2.0 * pad && st.align.h != HAlign::Fill;
@@ -446,7 +450,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         // Measured on `#` itself: it is wider than `0` in some fonts, and #### must fit its cell.
         let hash_w = p.layout_no_wrap("#".to_string(), font.clone(), color).size().x.max(1.0);
         let n = ((avail_w - 2.0 * pad) / hash_w).floor().max(1.0) as usize;
-        galley = layout("#".repeat(n));
+        galley = lay(plain("#".repeat(n)));
         w = galley.size().x;
     }
     // Repeat fill (`*` in number formats) / Fill alignment. A number already shown as #### keeps
@@ -463,7 +467,7 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         if first_line.is_char_boundary(pos) {
             s.insert_str(pos, &ch.to_string().repeat(n));
         }
-        galley = layout(s);
+        galley = lay(plain(s));
         w = galley.size().x;
     }
     // Center Across Selection: the text is centred over this cell and the empty cells to its right that also use it.
@@ -528,7 +532,8 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
         let angle = -(st.align.rotation as f32).to_radians();
         // Upright (±90°) wrapped text wraps to the row height: lines then stack across the column.
         let galley = if st.align.wrap && st.align.rotation.abs() == 90 {
-            let mut job = cell_job(text.clone(), font.clone(), color, (rect.height() - 2.0 * pad).max(4.0), slant);
+            let room = (rect.height() - 2.0 * pad).max(4.0);
+            let mut job = parts_job(&parts, room, true, 1.0).unwrap_or_else(|| cell_job(text.clone(), font.clone(), color, room, slant));
             job.direction = direction;
             p.layout_job(job)
         } else {
@@ -539,10 +544,8 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
     } else {
         paint_cell_galley(&cp, pos2(x, y), galley.clone(), color, bold_dx(font.size));
     }
-    paint_text_decorations(
-        &cp,
-        TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline: st.font.underline, strike: st.font.strike },
-    );
+    let (underline, strike) = cell_lines(&st.font, &parts);
+    paint_text_decorations(&cp, TextDecoration { x, y: y + text_top, width: w, height: text_height, color, underline, strike });
 }
 
 /// Paints rotated cell text; `bold_dx` > 0 first paints it that far along the text's own
@@ -556,6 +559,11 @@ fn paint_rotated_galley(cp: &Painter, pos: Pos2, galley: std::sync::Arc<egui::Ga
     let mut shape = egui::epaint::TextShape::new(pos, galley, color);
     shape.angle = angle;
     cp.add(shape);
+}
+
+/// The lines drawn across a whole cell's text: parts with their own formatting draw their own.
+fn cell_lines(font: &gridcraft_engine::model::Font, parts: &[TextPart]) -> (Underline, bool) {
+    if parts.is_empty() { (font.underline, font.strike) } else { (Underline::None, false) }
 }
 
 struct TextDecoration {
