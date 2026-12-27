@@ -231,9 +231,14 @@ impl<'h> Evaluator<'h> {
             let horizontal = l.range.height() == 1 && l.range.width() > 1;
             let same_len = if vertical { r.range.height() == l.range.height() } else { r.range.width() == l.range.width() };
             if !matches!(key, Value::Array(_)) && (vertical || horizontal) && same_len {
-                let mut xargs = vec![Arg::val(key), Arg::reference(self.area_value(&l))];
                 // An empty match_mode before a given search_mode is the default (0), not the end.
                 let given = |i: usize| args.get(i).is_some_and(|e| !matches!(e, Expr::Missing));
+                // With the plain modes (exact, first to last) many formulas can share one index.
+                let position = if given(4) || given(5) { None } else { self.find_exact(&key, &l, false, false) };
+                let mut xargs = Vec::new();
+                if position.is_none() {
+                    xargs = vec![Arg::val(key), Arg::reference(self.area_value(&l))];
+                }
                 let last = if given(5) {
                     5
                 } else if given(4) {
@@ -251,8 +256,11 @@ impl<'h> Evaluator<'h> {
                         }
                     }
                 }
-                let mut ctx = FnCtx { ev: self, criteria: None, lambda: None };
-                return match gridcraft_functions::call(spec, &xargs, &mut ctx) {
+                let position = match position {
+                    Some(p) => p.map_or(Value::Error(CellError::NA), |p| Value::Number(f64::from(p) + 1.0)),
+                    None => gridcraft_functions::call(spec, &xargs, &mut FnCtx { ev: self, criteria: None, lambda: None }),
+                };
+                return match position {
                     Value::Number(p) if p >= 1.0 => {
                         let k = p as u32 - 1;
                         let range = if vertical {
@@ -275,6 +283,77 @@ impl<'h> Evaluator<'h> {
             }
         }
         self.builtin("XLOOKUP", args)
+    }
+
+    /// Where the lookup value `key` is in a block, by exact match, when the host keeps an index of
+    /// it (`Host::find_exact`). `None`: read the block and search it. With `patterns`, a text with
+    /// `*`, `?` or `~` is a pattern, which an index can't find.
+    fn find_exact(&mut self, key: &Value, block: &Area, last: bool, patterns: bool) -> Option<Option<u32>> {
+        if block.range.is_single() || (patterns && gridcraft_functions::is_pattern(key)) {
+            return None;
+        }
+        // The whole block is read when searched: the part inside the sheet's used range, with the
+        // same limit.
+        let range = self.read_range(block);
+        if u64::from(range.height()) * u64::from(range.width()) > super::MAX_CELLS {
+            return None;
+        }
+        match key {
+            Value::Empty => self.host.find_exact(block.sheet, range, &Value::Number(0.0), last),
+            Value::Number(_) | Value::Text(_) | Value::Bool(_) => self.host.find_exact(block.sheet, range, key, last),
+            _ => None,
+        }
+    }
+
+    /// MATCH(…,0), XMATCH and VLOOKUP(…,FALSE) of one value in a block of cells: answered from an
+    /// index of the block when many formulas search it. Everything else, and every error, is left
+    /// to the library function.
+    pub(super) fn exact_lookup(&mut self, name: &str, args: &[Expr]) -> Ev {
+        let table = name == "VLOOKUP";
+        let arity = if table { args.len() == 4 } else { matches!(args.len(), 2 | 3) && (name == "XMATCH" || args.len() == 3) };
+        if !arity || matches!(args.first(), Some(Expr::Missing) | None) {
+            return self.builtin(name, args);
+        }
+        let ready: Vec<Ev> = args.iter().map(|a| self.eval(a)).collect();
+        match self.indexed_lookup(table, name == "XMATCH", &ready) {
+            Some(v) => Ev::V(v),
+            None => self.builtin_from(name, args, ready),
+        }
+    }
+
+    fn indexed_lookup(&mut self, table: bool, xmatch: bool, ready: &[Ev]) -> Option<Value> {
+        // Single values only: arrays of them are spread by the library.
+        let mut one = |i: usize| -> Option<Value> {
+            match ready.get(i)? {
+                Ev::V(v) if !matches!(v, Value::Array(_)) => Some(v.clone()),
+                Ev::R(areas) => match areas.as_slice() {
+                    [a] if a.range.is_single() => Some(self.host.cell_value(a.sheet, a.range.start)).filter(|v| !matches!(v, Value::Array(_))),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let key = one(0)?;
+        let mode = if ready.len() > 2 { one(ready.len() - 1)? } else { Value::Number(0.0) };
+        let column = if table { Some(one(2)?) } else { None };
+        if !matches!(mode, Value::Number(0.0) | Value::Bool(false)) {
+            return None;
+        }
+        let Some(Ev::R(areas)) = ready.get(1) else { return None };
+        let [block] = areas.as_slice() else { return None };
+        let block = *block;
+        let r = self.read_range(&block);
+        let offset = match column {
+            None if r.width() == 1 || r.height() == 1 => 0,
+            Some(Value::Number(n)) if n >= 1.0 && n.trunc() <= f64::from(r.width()) && r.height() > 1 => n.trunc() as u32 - 1,
+            _ => return None,
+        };
+        let Some(pos) = self.find_exact(&key, &block, false, !xmatch)? else { return Some(Value::Error(CellError::NA)) };
+        if table {
+            Some(self.host.cell_value(block.sheet, CellRef::new(r.start.row + pos, r.start.col + offset)))
+        } else {
+            Some(Value::Number(f64::from(pos) + 1.0))
+        }
     }
 
     pub(super) fn cell_info(&mut self, args: &[Expr]) -> Ev {

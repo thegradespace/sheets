@@ -15,6 +15,18 @@ const MAX_NESTED: usize = 64;
 const MAX_ITERATION_WORK: usize = 10_000_000;
 
 /// A block's results by last row: its sum and count, or `None` when it can't be summed from constants.
+/// Most cells the pass keeps in lookup indexes, all together: a sheet of formulas that each search
+/// their own block must not fill the memory.
+const MAX_INDEXED: u64 = 8_000_000;
+
+/// What the pass knows about a block searched by exact lookups.
+enum Searched {
+    /// Searched once, by reading it. Most blocks are, and an index would cost them more.
+    Once,
+    /// Searched again: where its values are.
+    Index(gridcraft_functions::ExactIndex),
+}
+
 type BlockSums = std::collections::BTreeMap<u32, Option<(f64, u64)>>;
 
 pub(super) struct PassHost<'a> {
@@ -83,6 +95,10 @@ pub(super) struct PassHost<'a> {
     /// cell and last column; each value maps a last row to the block's result (`None`: the block
     /// has a formula, a Python cell, an error value or a spilled value, so every longer one has too).
     sums: HashMap<(usize, CellRef, u32), BlockSums>,
+    /// Blocks searched by exact lookups, for `find_exact`.
+    searched: HashMap<(usize, RangeRef), Searched>,
+    /// Cells in the indexes of `searched`.
+    indexed: u64,
     /// The kept results of the Python cells in the pass: a Python cell isn't evaluated, its
     /// result is laid out (an array spills from the cell, as a formula's does). Each one is in
     /// `pending` until it is laid out, so a formula that reads it first gets its new value.
@@ -125,6 +141,8 @@ impl<'a> PassHost<'a> {
             stack_top: 0,
             out_of_stack: false,
             sums: HashMap::default(),
+            searched: HashMap::default(),
+            indexed: 0,
             python: HashMap::default(),
         }
     }
@@ -763,6 +781,68 @@ impl Host for PassHost<'_> {
         let result = plain.then_some((sum, count));
         known.insert(last, result);
         result
+    }
+    fn find_exact(&mut self, sheet: usize, range: RangeRef, x: &Value, last: bool) -> Option<Option<u32>> {
+        // Iteration tracks what each read depends on, and an array spilled into the block in this
+        // pass may be newer than the index: both go the long way.
+        if self.iterate || self.suspend.is_some() {
+            return None;
+        }
+        if !self.spills.is_empty() {
+            let mut arrays = Vec::new();
+            self.spill_index.meeting(sheet, range, &mut arrays);
+            if !arrays.is_empty() {
+                return None;
+            }
+        }
+        let key = (sheet, range);
+        match self.searched.get(&key) {
+            None => {
+                self.searched.insert(key, Searched::Once);
+                return None;
+            }
+            Some(Searched::Index(index)) => return Some(index.find(x, last)),
+            Some(Searched::Once) => {}
+        }
+        let wb = self.wb;
+        let sh = wb.sheet(sheet)?;
+        let line = u64::from(if range.height() == 1 { range.width() } else { range.height() });
+        if self.indexed.saturating_add(line) > MAX_INDEXED {
+            return None;
+        }
+        let mut stored = false;
+        let _seen = stored_spill_in(sh, range, &mut |_, _| {
+            stored = true;
+            false
+        });
+        #[cfg(test)]
+        {
+            self.spill_visits += _seen;
+        }
+        if stored {
+            return None;
+        }
+        // Every formula of the block has its final value, or reading the block would calculate it
+        // (and find a circular reference, when the lookup is itself in the block).
+        let waiting = |k: Key| self.pending.contains(&k) && !self.results.contains_key(&k);
+        if sh.cells.iter_range(range).any(|(c, cell)| (cell.formula.is_some() || cell.py.is_some()) && waiting((sheet, c))) {
+            return None;
+        }
+        let mut index = gridcraft_functions::ExactIndex::default();
+        let across = range.height() == 1;
+        let first = if across { range } else { RangeRef::new(range.start, CellRef::new(range.end.row, range.start.col)) };
+        for (c, cell) in sh.cells.iter_range(first) {
+            let pos = if across { c.col - range.start.col } else { c.row - range.start.row };
+            if cell.formula.is_some() || cell.py.is_some() {
+                index.push(pos, &self.cell_value(sheet, c));
+            } else {
+                index.push(pos, &cell.value);
+            }
+        }
+        self.indexed = self.indexed.saturating_add(line);
+        let found = index.find(x, last);
+        self.searched.insert(key, Searched::Index(index));
+        Some(found)
     }
     fn used_range(&mut self, sheet: usize) -> Option<RangeRef> {
         let wb = self.wb;

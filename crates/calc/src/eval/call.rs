@@ -81,6 +81,7 @@ impl<'h> Evaluator<'h> {
             "INDIRECT" => self.indirect(args),
             "INDEX" => self.index(args),
             "XLOOKUP" => self.xlookup(args),
+            "MATCH" | "XMATCH" | "VLOOKUP" => self.exact_lookup(name, args),
             "CELL" => self.cell_info(args),
             "TRIMRANGE" => self.trimrange(args),
             "GETPIVOTDATA" => self.getpivotdata(args),
@@ -300,6 +301,12 @@ impl<'h> Evaluator<'h> {
     }
 
     pub(super) fn builtin(&mut self, name: &str, args: &[Expr]) -> Ev {
+        self.builtin_from(name, args, Vec::new())
+    }
+
+    /// [`Self::builtin`] with its first arguments already evaluated (`ready`).
+    pub(super) fn builtin_from(&mut self, name: &str, args: &[Expr], ready: Vec<Ev>) -> Ev {
+        let mut ready = ready.into_iter();
         let Some(spec) = gridcraft_functions::lookup(name) else {
             // A defined name holding a LAMBDA, or a LET-bound lambda.
             return match self.name(name) {
@@ -327,7 +334,10 @@ impl<'h> Evaluator<'h> {
             _ => None,
         };
         for (i, a) in args.iter().enumerate() {
-            let mut ev = self.eval(a);
+            let mut ev = match ready.next() {
+                Some(ev) => ev,
+                None => self.eval(a),
+            };
             if lambda_at == Some(i)
                 && let Ev::L(l) = &ev
             {

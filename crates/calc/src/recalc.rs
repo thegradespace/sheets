@@ -1254,6 +1254,161 @@ pub(crate) mod tests {
         assert!(large < small * 8 + Duration::from_millis(100), "5k rows {small:?}, 20k rows {large:?}");
     }
 
+    /// A sheet of `keys` (column A), row numbers (B) and `formulas` (column D from row 1).
+    fn lookup_book(keys: &[Cell], formulas: &[String]) -> Workbook {
+        let mut wb = Workbook::new();
+        let sh = wb.sheet_mut(0).unwrap();
+        for (r, k) in keys.iter().enumerate() {
+            sh.cells.set(CellRef::new(r as u32, 0), k.clone());
+            sh.cells.set(CellRef::new(r as u32, 1), Cell::value(Value::Number(r as f64 + 1.0)));
+        }
+        for (r, f) in formulas.iter().enumerate() {
+            sh.cells.set(CellRef::new(r as u32, 3), Cell::formula(Formula::new(f.as_str())));
+        }
+        wb
+    }
+
+    /// Many exact lookups in one block share an index; one alone reads the block. Both answer
+    /// the same, whatever the values and the argument forms.
+    #[test]
+    fn shared_lookups_answer_what_one_alone_answers() {
+        let keys: Vec<Cell> = vec![
+            Cell::value(Value::from("Tea")),
+            Cell::value(Value::Number(0.3)),
+            Cell::formula(Formula::new("=0.1+0.2")),
+            Cell::value(Value::Empty),
+            Cell::value(Value::from("tea")),
+            Cell::value(Value::from("a*b")),
+            Cell::value(Value::Bool(true)),
+            Cell::value(Value::Error(gridcraft_core::CellError::NA)),
+            Cell::value(Value::Number(0.0)),
+            Cell::formula(Formula::new("=\"co\"&\"ffee\"")),
+            Cell::value(Value::Number(5.0)),
+            Cell::value(Value::Number(5.0)),
+        ];
+        let looked = [
+            "\"TEA\"",
+            "0.3",
+            "0.1+0.2",
+            "\"a*b\"",
+            "\"t*\"",
+            "\"c?ffee\"",
+            "TRUE",
+            "FALSE",
+            "NA()",
+            "0",
+            "Z99",
+            "\"coffee\"",
+            "5",
+            "\"5\"",
+            "\"none\"",
+            "A5",
+            "{5,0}",
+        ];
+        let forms = [
+            "MATCH(#,A1:A12,0)",
+            "MATCH(#,A:A,0)",
+            "MATCH(#,A1:A12,FALSE)",
+            "MATCH(#,A1:A12,)",
+            "MATCH(#,A1:A12)",
+            "MATCH(#,A1:B12,0)",
+            "MATCH(#,A5:B5,0)",
+            "XMATCH(#,A1:A12)",
+            "XMATCH(#,A1:A12,0)",
+            "XMATCH(#,A1:A12,-1)",
+            "VLOOKUP(#,A1:B12,2,FALSE)",
+            "VLOOKUP(#,A:B,2,0)",
+            "VLOOKUP(#,A1:B12,2.9,FALSE)",
+            "VLOOKUP(#,A1:B12,3,FALSE)",
+            "VLOOKUP(#,A1:B12,0,FALSE)",
+            "VLOOKUP(#,A1:F12,6,FALSE)",
+            "VLOOKUP(#,A1:B12,2)",
+            "XLOOKUP(#,A1:A12,B1:B12)",
+            "XLOOKUP(#,A:A,B:B,\"no\")",
+            "XLOOKUP(#,A1:A12,B1:B12,,0,-1)",
+            "XLOOKUP(#,A1:A12,B1:B12,,2)",
+            "XLOOKUP(#,A5:B5,A6:B6)",
+        ];
+        for form in forms {
+            let alone: Vec<Value> = looked
+                .iter()
+                .map(|x| {
+                    let mut wb = lookup_book(&keys, &[format!("={}", form.replace('#', x))]);
+                    Calc::new().recalc_all(&mut wb);
+                    wb.sheet(0).unwrap().value(CellRef::new(0, 3))
+                })
+                .collect();
+            let twice: Vec<String> = looked.iter().chain(&looked).chain(&looked).map(|x| format!("={}", form.replace('#', x))).collect();
+            let mut wb = lookup_book(&keys, &[]);
+            for (r, f) in twice.iter().enumerate() {
+                // Three rows apart: the array's answers spill to the right only.
+                wb.sheet_mut(0).unwrap().cells.set(CellRef::new(r as u32 * 3 + 20, 7), Cell::formula(Formula::new(f.as_str())));
+            }
+            Calc::new().recalc_all(&mut wb);
+            for (r, f) in twice.iter().enumerate() {
+                let got = wb.sheet(0).unwrap().value(CellRef::new(r as u32 * 3 + 20, 7));
+                assert_eq!(Some(&got), alone.get(r % looked.len()), "{f} (formula {r})");
+            }
+        }
+    }
+
+    /// The index lives for one pass: edits to the block are seen, and so are formulas in it that
+    /// are calculated after the first lookups.
+    #[test]
+    fn shared_lookups_follow_edits() {
+        let keys: Vec<Cell> = (0..50).map(|n| Cell::formula(Formula::new(format!("=ROW()*$F$1+{n}*0").as_str()))).collect();
+        let formulas: Vec<String> = (1..=50).map(|n| format!("=IFERROR(MATCH({n},$A$1:$A$50,0),0)")).collect();
+        let mut wb = lookup_book(&keys, &formulas);
+        let mut calc = Calc::new();
+        let f1 = CellRef::parse("F1").unwrap();
+        let answers = |wb: &Workbook| -> Vec<f64> { (0..50).map(|r| wb.sheet(0).unwrap().value(CellRef::new(r, 3)).to_number().unwrap()).collect() };
+        wb.sheet_mut(0).unwrap().cells.set(f1, Cell::value(Value::Number(1.0)));
+        calc.recalc_all(&mut wb);
+        assert_eq!(answers(&wb), (1..=50).map(f64::from).collect::<Vec<_>>());
+        wb.sheet_mut(0).unwrap().cells.set(f1, Cell::value(Value::Number(2.0)));
+        calc.cells_changed(&mut wb, &[(0, f1)]);
+        assert_eq!(answers(&wb), (1..=50).map(|n| if n % 2 == 0 { f64::from(n / 2) } else { 0.0 }).collect::<Vec<_>>());
+        let a50 = CellRef::parse("A50").unwrap();
+        wb.sheet_mut(0).unwrap().cells.set(a50, Cell::value(Value::Number(7.0)));
+        calc.cells_changed(&mut wb, &[(0, a50)]);
+        assert_eq!(answers(&wb).get(6), Some(&50.0));
+    }
+
+    /// Lookups that are inside the table they search are still circular references, every one.
+    #[test]
+    fn shared_lookups_in_their_own_table_are_circular() {
+        let keys: Vec<Cell> = (1..=6).map(|n| Cell::value(Value::Number(f64::from(n)))).collect();
+        let formulas: Vec<String> = (1..=6).map(|n| format!("=VLOOKUP({n},$A$1:$D$6,2,FALSE)")).collect();
+        let mut wb = lookup_book(&keys, &formulas);
+        let mut calc = Calc::new();
+        calc.recalc_all(&mut wb);
+        let mut found = calc.circular.clone();
+        found.sort_unstable();
+        assert_eq!(found, (0..6).map(|r| (0, CellRef::new(r, 3))).collect::<Vec<_>>());
+    }
+
+    /// 1,000 exact lookups of each kind over 200,000 rows froze the app for over a minute.
+    #[test]
+    #[ignore = "timing-sensitive; run with --ignored in release"]
+    fn many_lookups_over_a_long_column_are_quick() {
+        let keys: Vec<Cell> = (0..200_000).map(|n| Cell::value(Value::from(format!("SKU-{n:06}")))).collect();
+        for form in
+            ["XLOOKUP(#,$A$1:$A$200000,$B$1:$B$200000)", "INDEX($B$1:$B$200000,MATCH(#,$A$1:$A$200000,0))", "VLOOKUP(#,$A$1:$B$200000,2,FALSE)"]
+        {
+            let formulas: Vec<String> = (0..1000).map(|n| format!("={}", form.replace('#', &format!("\"sku-{:06}\"", n * 199)))).collect();
+            let mut wb = lookup_book(&keys, &formulas);
+            let started = gridcraft_core::date::unix_now_ms().unwrap_or(0.0);
+            Calc::new().recalc_all(&mut wb);
+            let ended = gridcraft_core::date::unix_now_ms().unwrap_or(started);
+            let took = Duration::from_secs_f64((ended - started).max(0.0) / 1000.0);
+            println!("{form}: {took:?}");
+            for r in 0..1000u32 {
+                assert_eq!(wb.sheet(0).unwrap().value(CellRef::new(r, 3)), Value::Number(f64::from(r * 199 + 1)));
+            }
+            assert!(took < Duration::from_secs(3), "{form}: {took:?}");
+        }
+    }
+
     #[test]
     fn range_dependents_after_edits() {
         // Formulas that read ranges, wide ranges and whole columns, found again after edits.

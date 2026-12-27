@@ -157,6 +157,12 @@ pub trait Host {
     fn range_sum(&mut self, _sheet: usize, _range: RangeRef) -> Option<(f64, u64)> {
         None
     }
+    /// Where `x` is in the first column of a block (in its row, for a block one row high), by
+    /// exact match: `Some(None)` when it isn't there, else its position from 0, the last one when
+    /// `last`. `None`: the host can't tell without reading the block (callers read it and search).
+    fn find_exact(&mut self, _sheet: usize, _range: RangeRef, _x: &Value, _last: bool) -> Option<Option<u32>> {
+        None
+    }
     /// While a formula is calculated on demand inside another one: `stack_position()` where the
     /// outermost one started, which the stack budget is counted from.
     fn stack_top(&self) -> Option<usize> {

@@ -68,6 +68,7 @@ pub(crate) mod date;
 pub(crate) mod dynamic;
 pub(crate) mod engineering;
 pub(crate) mod ets;
+mod exact_index;
 pub(crate) mod financial;
 pub(crate) mod info;
 pub(crate) mod lift;
@@ -79,6 +80,7 @@ pub(crate) mod text;
 pub(crate) mod util;
 
 pub use ets::Timeline;
+pub use exact_index::{ExactIndex, is_pattern};
 pub use stat::{aggregate_values, aggregate_values_k};
 
 /// An evaluated argument. Ranges arrive as `Value::Array` (blank cells = `Value::Empty`) with
