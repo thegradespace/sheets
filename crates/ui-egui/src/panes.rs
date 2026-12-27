@@ -171,6 +171,12 @@ fn selection(app: &mut SheetApp, ui: &mut Ui) {
     }
 }
 
+/// Kinds drawn on a value axis whose limits can be set.
+fn has_value_axis(k: gridcraft_chart::ChartKind) -> bool {
+    use gridcraft_chart::ChartKind::*;
+    !matches!(k, Pie | Doughnut | Treemap | Sunburst | Funnel | Histogram | Waterfall | BoxWhisker)
+}
+
 /// Draws the chart format pane: title, type, legend, elements/axis titles, series colors, palettes/layouts and size.
 fn format_chart(app: &mut SheetApp, ui: &mut Ui) {
     let Some(id) = app.selected_chart() else {
@@ -246,6 +252,22 @@ fn format_chart(app: &mut SheetApp, ui: &mut Ui) {
         if ui.checkbox(&mut dl, "Data Labels").changed() {
             app.run_or_alert("chart.set", json!({"chart": id, "dataLabels": dl}));
         }
+        if chart.data_labels {
+            // The first series that has labels speaks for the chart.
+            let says = chart.series.iter().map(|s| s.labels.clone().unwrap_or_default()).find(|l| l.any()).unwrap_or_default();
+            let round = matches!(chart.kind, gridcraft_chart::ChartKind::Pie | gridcraft_chart::ChartKind::Doughnut);
+            ui.indent("chart_label_content", |ui| {
+                for (label, key, mut on) in [
+                    ("Value", "labelValue", says.value),
+                    ("Percentage", "labelPercent", says.percent),
+                    ("Category name", "labelCategory", says.category),
+                ] {
+                    if (round || key != "labelPercent") && ui.checkbox(&mut on, label).changed() {
+                        app.run_or_alert("chart.set", json!({"chart": id, key: on}));
+                    }
+                }
+            });
+        }
         let mut gl = chart.gridlines;
         if ui.checkbox(&mut gl, "Gridlines").changed() {
             app.run_or_alert("chart.set", json!({"chart": id, "gridlines": gl}));
@@ -265,6 +287,35 @@ fn format_chart(app: &mut SheetApp, ui: &mut Ui) {
             }
         });
     });
+    if has_value_axis(chart.kind) {
+        ui.collapsing("Value Axis", |ui| {
+            let axis = &chart.axes.y;
+            egui::Grid::new("chart_value_axis").num_columns(2).show(ui, |ui| {
+                for (label, key, value) in [("Minimum:", "axisMin", axis.min), ("Maximum:", "axisMax", axis.max), ("Step:", "axisStep", axis.major)] {
+                    let name = ui.label(label);
+                    let field = egui::Id::unique(("gridcraft.chart_axis", key, id));
+                    let current = value.map(gridcraft_engine::core::number_to_text).unwrap_or_default();
+                    let typed = crate::widgets::committed_text(ui, field, &current, Some(90.0)).filter(|t| t.trim() != current);
+                    if let Some(r) = ui.ctx().read_response(field) {
+                        r.labelled_by(name.id);
+                    }
+                    ui.end_row();
+                    let Some(typed) = typed else { continue };
+                    let typed = typed.trim().replace(',', "");
+                    match typed.parse::<f64>() {
+                        _ if typed.is_empty() => app.run_or_alert("chart.set", json!({"chart": id, key: Json::Null})),
+                        Ok(v) if v.is_finite() => app.run_or_alert("chart.set", json!({"chart": id, key: v})),
+                        _ => app.alert(format!("\u{201c}{typed}\u{201d} is not a number. Type a number, or leave the box empty for automatic.")),
+                    }
+                }
+            });
+            ui.label("Leave a box empty for automatic.");
+            let mut log = axis.log_base.is_some();
+            if ui.checkbox(&mut log, "Logarithmic scale").changed() {
+                app.run_or_alert("chart.set", json!({"chart": id, "logScale": log}));
+            }
+        });
+    }
     ui.collapsing("Data Table", |ui| {
         let supported = chart.supports_data_table();
         let mut on = chart.data_table.is_some();

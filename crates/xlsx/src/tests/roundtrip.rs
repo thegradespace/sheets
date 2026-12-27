@@ -430,6 +430,7 @@ fn sample() -> Workbook {
             trendlines: Vec::new(),
             number_format: None,
             innermost_categories: false,
+            ..Default::default()
         }],
         legend: LegendPos::Bottom,
         data_labels: true,
@@ -443,6 +444,7 @@ fn sample() -> Workbook {
         source: None,
         by_rows: false,
         pivot: None,
+        axes: Default::default(),
     };
     for kind in [
         ChartKind::ColumnClustered,
@@ -2421,6 +2423,7 @@ fn issue_778_xlsx_xml_import_save_reopen_roundtrip() {
         source: None,
         by_rows: false,
         pivot: None,
+        axes: Default::default(),
     });
     wb.sheets[0] = Arc::new(s);
 

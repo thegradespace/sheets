@@ -4,6 +4,7 @@
 use gridcraft_core::{CellRef, RangeRef};
 use serde::{Deserialize, Serialize};
 
+use crate::chart_format::{ChartAxes, DataLabels, ErrorAmount, ErrorBars, PointFormat};
 use crate::style::{Color, Style};
 
 mod pivot;
@@ -571,6 +572,43 @@ pub struct Series {
     /// cache of every level; a PivotChart reads that back with this flag set again.
     #[serde(default)]
     pub innermost_categories: bool,
+    /// Line width in points, for lines and scatters; `None` = the chart style's.
+    #[serde(default)]
+    pub line_width: Option<f32>,
+    /// Line dash; `None` = solid.
+    #[serde(default)]
+    pub line_dash: Option<LineDash>,
+    /// What this series' data labels say, while the chart shows labels; `None` = the value.
+    #[serde(default)]
+    pub labels: Option<DataLabels>,
+    #[serde(default)]
+    pub error_bars: Vec<ErrorBars>,
+    /// Points formatted on their own, by index.
+    #[serde(default)]
+    pub points: Vec<PointFormat>,
+    /// Distance every slice is pulled out, as a percentage of the pie's radius.
+    #[serde(default)]
+    pub explosion: u32,
+}
+
+impl Series {
+    /// Every formula of the series but its name: values, categories, bubble sizes and the
+    /// amounts of custom error bars.
+    pub fn references(&self) -> impl Iterator<Item = &String> {
+        let bars = self.error_bars.iter().flat_map(|e| match &e.amount {
+            ErrorAmount::Custom { plus, minus } => [plus.as_ref(), minus.as_ref()],
+            _ => [None, None],
+        });
+        [Some(&self.values), self.categories.as_ref(), self.bubble_sizes.as_ref()].into_iter().chain(bars).flatten()
+    }
+    /// [`Series::references`], to rewrite.
+    pub fn references_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let bars = self.error_bars.iter_mut().flat_map(|e| match &mut e.amount {
+            ErrorAmount::Custom { plus, minus } => [plus.as_mut(), minus.as_mut()],
+            _ => [None, None],
+        });
+        [Some(&mut self.values), self.categories.as_mut(), self.bubble_sizes.as_mut()].into_iter().chain(bars).flatten()
+    }
 }
 
 /// Regression a trendline fits (`c:trendlineType`).
@@ -685,6 +723,9 @@ pub struct Chart {
     pub first_slice_angle: u16,
     pub x_title: Option<String>,
     pub y_title: Option<String>,
+    /// Limits, steps and number formats of the axes.
+    #[serde(default)]
+    pub axes: ChartAxes,
     /// Source range when created from a selection (for Switch Row/Column).
     pub source: Option<String>,
     pub by_rows: bool,
@@ -782,6 +823,15 @@ fn regroup(k: ChartKind, first: ChartKind) -> ChartKind {
 }
 
 impl Chart {
+    /// Shows or hides the data labels. Shown when every series' own are off, they go back to the
+    /// values: asking for labels always gives some.
+    pub fn show_data_labels(&mut self, on: bool) {
+        self.data_labels = on;
+        if on && self.series.iter().all(|s| s.labels.as_ref().is_some_and(|l| !l.any())) {
+            self.series.iter_mut().for_each(|s| s.labels = None);
+        }
+    }
+
     /// The kind series `i` is drawn as, and saved as (the one rule the renderer and every file
     /// format share).
     ///
@@ -1411,6 +1461,7 @@ mod series_kind_tests {
             source: None,
             by_rows: false,
             pivot: None,
+            axes: Default::default(),
         }
     }
 
@@ -1574,6 +1625,7 @@ mod tests {
             source: None,
             by_rows: false,
             pivot: None,
+            axes: Default::default(),
         };
         let mut json = serde_json::to_value(&chart).expect("serialize chart");
         json.as_object_mut().expect("chart object").remove("hole_size");

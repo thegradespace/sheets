@@ -5,12 +5,13 @@ use std::f32::consts::{PI, TAU};
 
 use gridcraft_model::{Chart, ChartKind, LineDash, QuartileMethod, Theme, TrendlineKind};
 
-use crate::axis::{Fmt, Scale, clean, nice_scale};
+use crate::axis::{Fmt, Scale, axis_scale, clean, limited, nice_scale};
 use crate::resolve::{MAX_POINTS, MAX_SERIES, MAX_TRENDLINES, points_per_series, series_color};
 use crate::trend::{auto_name, fit_trendline, moving_average};
 use crate::{ChartData, HAlign, Measure, Prim, Rgba, SeriesData, VAlign};
 
 mod cartesian;
+mod format;
 mod frame;
 mod kinds;
 mod legend;
@@ -159,6 +160,12 @@ pub(crate) fn sanitize(d: &ChartData) -> ChartData {
                 smooth: s.smooth,
                 trendlines: s.trendlines.iter().take(MAX_TRENDLINES).cloned().collect(),
                 number_format: s.number_format.clone(),
+                line_width: s.line_width,
+                line_dashed: s.line_dashed,
+                labels: s.labels.clone(),
+                error_bars: s.error_bars.iter().take(2).cloned().collect(),
+                points: s.points.iter().take(MAX_POINTS).copied().collect(),
+                explosion: s.explosion,
             })
             .collect(),
     }

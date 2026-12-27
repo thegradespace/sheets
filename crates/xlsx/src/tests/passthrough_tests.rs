@@ -1704,11 +1704,10 @@ fn an_edited_kept_chart_is_written_from_the_model() {
     use gridcraft_model::{Chart, ChartKind};
     type Edit = fn(&mut Chart);
     let chart = formatted_chart_xml();
-    let edits: [(&str, Edit); 4] = [
-        ("title", |c| c.title = Some("Renamed".into())),
+    let edits: [(&str, Edit); 3] = [
+        ("gridlines", |c| c.gridlines = false),
         ("series range", |c| c.series[0].values = "Data!$B$2:$B$3".into()),
         ("kind", |c| c.kind = ChartKind::Line),
-        ("legend", |c| c.legend = gridcraft_model::LegendPos::Bottom),
     ];
     for (what, edit) in edits {
         let (mut wb, _) = read_xlsx(&embedded_chart_package(&chart, CHART_RELS)).unwrap();
@@ -1734,6 +1733,46 @@ fn an_edited_kept_chart_is_written_from_the_model() {
     let u = Unpacked::new(&write_xlsx(&wb).unwrap());
     u.assert_valid();
     assert!(u.find(chart.as_bytes()).is_empty() && u.find(CHART_STYLE.as_bytes()).is_empty());
+}
+
+/// A new title, legend or axis title is written into Excel's own XML, so everything else in it
+/// stays: the outline's dash, the gap between columns, the fonts, the user shapes.
+#[test]
+fn retitling_a_kept_chart_edits_its_own_xml() {
+    use gridcraft_model::{Chart, LegendPos};
+    type Edit = fn(&mut Chart);
+    let chart = formatted_chart_xml();
+    let edits: [(&str, Edit, &str); 9] = [
+        (
+            "title",
+            |c| c.title = Some("Fish & chips\n2026".into()),
+            r#"<a:defRPr sz="1800" b="1"/></a:pPr><a:r><a:t>Fish &amp; chips</a:t></a:r></a:p><a:p>"#,
+        ),
+        ("title off", |c| c.title = Some(String::new()), r#"<c:chart><c:autoTitleDeleted val="1"/><c:plotArea>"#),
+        ("legend", |c| c.legend = LegendPos::Bottom, r#"<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>"#),
+        ("legend off", |c| c.legend = LegendPos::None, r#"</c:plotArea><c:plotVisOnly val="1"/>"#),
+        ("x title", |c| c.x_title = Some("Quarter".into()), r#"<c:axPos val="b"/><c:title><c:tx><c:rich>"#),
+        ("y title", |c| c.y_title = Some("Pounds".into()), r#"<c:majorGridlines/><c:title><c:tx><c:rich>"#),
+        ("all", |c| (c.title, c.legend, c.y_title) = (Some("T".into()), LegendPos::Top, Some("Y".into())), r#"<c:legendPos val="t"/>"#),
+        ("title, twice", |c| c.title = Some("Second".into()), "<a:t>Second</a:t>"),
+        ("nothing", |_| {}, "Notes!$A$1"),
+    ];
+    for (what, edit, expected) in edits {
+        let (mut wb, _) = read_xlsx(&embedded_chart_package(&chart, CHART_RELS)).unwrap();
+        edit(&mut wb.sheet_mut(0).unwrap().charts[0]);
+        let edited = wb.sheet(0).unwrap().charts[0].clone();
+        let out = write_xlsx(&wb).unwrap();
+        let u = Unpacked::new(&out);
+        u.assert_valid();
+        let written = u.text(&written_chart(&u));
+        assert!(written.contains(expected), "{what}: {written}");
+        for kept in ["prstDash", "gapWidth val=\"40\"", "<c:defRPr", "userShapes"].map(|k| k.replace("<c:defRPr", "sz=\"1400\"")) {
+            assert!(written.contains(&kept), "{what} lost {kept}");
+        }
+        assert!(!u.find(CHART_STYLE.as_bytes()).is_empty(), "{what}");
+        let (wb2, _) = read_xlsx(&out).unwrap();
+        assert!(same_chart(&wb2.sheet(0).unwrap().charts[0], &edited), "{what}");
+    }
 }
 
 #[test]

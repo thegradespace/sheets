@@ -7,6 +7,7 @@
 pub mod b64;
 pub mod cell;
 mod cellmap;
+pub mod chart_format;
 pub mod features;
 pub mod macros;
 pub mod paper;
@@ -19,6 +20,7 @@ pub mod style;
 pub mod workbook;
 
 pub use cell::{Cell, CellPicture, Formula};
+pub use chart_format::*;
 pub use features::*;
 pub use macros::*;
 pub use password::PasswordHash;

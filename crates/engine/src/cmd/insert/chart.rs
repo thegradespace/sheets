@@ -2,6 +2,7 @@ use super::{
     Anchor, CellRef, Chart, ChartKind, EngineError, Json, LegendPos, MAX_COLS, MAX_ROWS, RangeRef, Result, Series, Session, Sheet, anchor_mode_param,
     bad, block, bool_param, cell_param_on, edit, f64_param, json, size_cap, split_sheet, str_param, target_ranges, target_sheet, u32_param,
 };
+use gridcraft_model::{AxisFormat, DataLabels};
 
 #[cfg(test)]
 pub(super) fn compiled() -> bool {
@@ -110,6 +111,7 @@ pub fn series_from_range(sh: &Sheet, r: RangeRef, by_rows: bool) -> Vec<Series> 
                 trendlines: Vec::new(),
                 number_format: None,
                 innermost_categories: false,
+                ..Default::default()
             });
         }
     } else {
@@ -128,6 +130,7 @@ pub fn series_from_range(sh: &Sheet, r: RangeRef, by_rows: bool) -> Vec<Series> 
                 trendlines: Vec::new(),
                 number_format: None,
                 innermost_categories: false,
+                ..Default::default()
             });
         }
     }
@@ -297,6 +300,7 @@ pub fn build_chart(s: &Session, p: &Json) -> Result<(usize, Chart)> {
         source: (areas.len() == 1).then(|| format!("{}!{}", gridcraft_formula::quote_sheet(&sh.name), bounds.a1())),
         by_rows,
         pivot: None,
+        axes: Default::default(),
     };
     Ok((sheet, chart))
 }
@@ -332,9 +336,12 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
             _ => Err(bad("quartiles", "expected exclusive or inclusive")),
         })
         .transpose()?;
+    let old = s.doc()?.wb.sheet(si).and_then(|sh| sh.charts.get(ci)).map(|c| c.axes.y.clone()).unwrap_or_default();
+    let value_axis = value_axis_param(old, p)?;
     edit(s, |cx| {
         let sh = cx.sheet_mut(si)?;
         let Some(c) = sh.charts.get_mut(ci) else { return Ok(Json::Null) };
+        c.axes.y = value_axis;
         if let Some(t) = str_param(p, "type") {
             let kind = chart_kind(t, str_param(p, "subtype").unwrap_or(""));
             // A new type (other than a combo) applies to every series, as choosing it did before
@@ -368,8 +375,9 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
             };
         }
         if let Some(v) = bool_param(p, "dataLabels") {
-            c.data_labels = v;
+            c.show_data_labels(v);
         }
+        label_content(c, p);
         if let Some(v) = bool_param(p, "gridlines") {
             c.gridlines = v;
         }
@@ -405,6 +413,60 @@ pub(super) fn chart_set(s: &mut Session, p: &Json) -> Result<Json> {
         }
         Ok(Json::Null)
     })
+}
+
+/// The value axis with `chart.set`'s limits, step and scale; null puts one back to automatic.
+fn value_axis_param(mut axis: AxisFormat, p: &Json) -> Result<AxisFormat> {
+    let number = |key: &str| match p.get(key) {
+        None => Ok(None),
+        Some(Json::Null) => Ok(Some(None)),
+        Some(v) => v.as_f64().filter(|v| v.is_finite()).map(|v| Some(Some(v))).ok_or_else(|| bad(key, "expected a number, or null for automatic")),
+    };
+    if let Some(v) = number("axisMin")? {
+        axis.min = v;
+    }
+    if let Some(v) = number("axisMax")? {
+        axis.max = v;
+    }
+    if let Some(v) = number("axisStep")? {
+        if v.is_some_and(|v| v <= 0.0) {
+            return Err(bad("axisStep", "the step must be above 0"));
+        }
+        axis.major = v;
+    }
+    if let Some(on) = bool_param(p, "logScale") {
+        axis.log_base = on.then(|| axis.log_base.unwrap_or(10.0));
+    }
+    let asked = ["axisMin", "axisMax", "logScale"].iter().any(|k| p.get(*k).is_some());
+    if asked && axis.min.zip(axis.max).is_some_and(|(lo, hi)| lo >= hi) {
+        return Err(bad("axisMin", "the minimum must be below the maximum"));
+    }
+    if asked && axis.log_base.is_some() && [axis.min, axis.max].into_iter().flatten().any(|v| v <= 0.0) {
+        return Err(bad("logScale", "a logarithmic axis needs limits above 0"));
+    }
+    Ok(axis)
+}
+
+/// What the labels say (`labelValue`, `labelPercent`, `labelCategory`), on every series that has
+/// labels. With nothing left to say, the chart's labels are off.
+fn label_content(c: &mut Chart, p: &Json) {
+    let set = ["labelValue", "labelPercent", "labelCategory"].map(|k| bool_param(p, k));
+    if set.iter().all(Option::is_none) {
+        return;
+    }
+    // Asking for one while there are no labels starts from none, not from the values.
+    let fresh = !c.data_labels;
+    let [value, percent, category] = set;
+    for s in &mut c.series {
+        let mut l = if fresh { DataLabels { value: false, ..s.labels.take().unwrap_or_default() } } else { s.labels.take().unwrap_or_default() };
+        if fresh || l.any() {
+            for (slot, v) in [(&mut l.value, value), (&mut l.percent, percent), (&mut l.category, category)] {
+                *slot = v.unwrap_or(*slot);
+            }
+        }
+        s.labels = Some(l).filter(|l| *l != DataLabels::default());
+    }
+    c.data_labels = c.series.iter().any(|s| s.labels.as_ref().is_none_or(DataLabels::any));
 }
 
 /// Shared by Chart Properties and Add Chart Element; no separate UI state.

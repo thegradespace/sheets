@@ -1,9 +1,11 @@
+use super::format::{Labeler, draw_label, label_size};
 use super::frame::{Bx, CatAxis, ValAxis, frame, on, value_range};
 use super::legend::{cat_label, point_color};
 use super::{
     AXIS, Chart, ChartData, Ctx, DOWN, Fmt, GRID, HAlign, LABEL_SIZE, MAX_CATS, MAX_LABELS, MAX_MARKERS, MAX_SERIES, MAX_WEDGES, Prim,
-    QuartileMethod, Rgba, STOCK, SeriesData, TAU, TEXT, UP, VAlign, WHITE, clean, nice_scale,
+    QuartileMethod, Rgba, STOCK, SeriesData, TAU, TEXT, UP, VAlign, WHITE, axis_scale, clean, nice_scale,
 };
+use gridcraft_model::LabelPosition;
 
 // ---------------------------------------------------------------- histogram
 
@@ -231,35 +233,78 @@ pub(super) fn pie(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx, inne
         return;
     }
     let (cx, cy) = (area.cx(), area.cy());
-    let r = area.w.min(area.h) / 2.0 * 0.92;
+    // Slices pulled out need room: the pie shrinks so the furthest one stays in the same circle.
+    let furthest = (0..vals.len()).map(|j| pulled(s, j)).fold(0.0, f32::max);
+    let full = area.w.min(area.h) / 2.0 * 0.92 / (1.0 + furthest);
+    let label = Labeler::new(s, true);
+    let labels_on = (names || chart.data_labels && label.on()) && vals.len() <= MAX_LABELS;
+    let text = |j: usize, v: f64| {
+        let raw = s.values.get(j).copied().flatten().unwrap_or(0.0);
+        if names { cat_label(data, j) } else { label.text(&cat_label(data, j), raw, Some(v / total)) }
+    };
+    // Whether a label fits inside a slice of a pie of radius `r`.
+    let fits = |ctx: &Ctx, t: &str, sweep: f32, r: f32| {
+        let (w, h) = label_size(ctx, t);
+        let (ri, rr) = (r * inner, if inner > 0.0 { r * (1.0 + inner) / 2.0 } else { r * 0.65 });
+        w <= (sweep * rr).max(r - ri) && sweep * rr >= h.max(LABEL_SIZE)
+    };
+    let sweeps: Vec<f32> = vals.iter().map(|v| (*v / total) as f32 * TAU).collect();
+    // Labels go outside where the file asks, or where it leaves the choice and one doesn't fit.
+    let outside = labels_on
+        && !names
+        && match s.labels.position {
+            Some(LabelPosition::OutsideEnd) => true,
+            Some(LabelPosition::BestFit) => vals.iter().zip(&sweeps).enumerate().any(|(j, (v, a))| *a > 1e-4 && !fits(ctx, &text(j, *v), *a, full)),
+            _ => false,
+        };
+    let r = if outside { full * 0.82 } else { full };
     if r < 2.0 {
         return;
     }
     let ri = r * inner;
-    let ring = Ring { cx, cy, outer: r, inner: ri, stroke: Some((WHITE, 1.5)) };
-    let f = Fmt::new(&s.number_format);
     let mut a = (chart.first_slice_angle % 360) as f32 * TAU / 360.0;
     let mut labels = Vec::new();
-    for (j, v) in vals.iter().enumerate() {
-        let sweep = (*v / total) as f32 * TAU;
+    for (j, (v, sweep)) in vals.iter().zip(sweeps).enumerate() {
         if sweep > 1e-4 {
             let fill = point_color(data, j);
-            wedge(ctx, &ring, a, sweep, fill);
-            if (chart.data_labels || names) && vals.len() <= MAX_LABELS {
-                let t = if names { cat_label(data, j) } else { f.format(s.values.get(j).copied().flatten().unwrap_or(0.0), None) };
-                let mid = a + sweep / 2.0;
-                let rr = if ri > 0.0 { (r + ri) / 2.0 } else { r * 0.65 };
-                let room = sweep * rr;
-                if ctx.tw(&t, LABEL_SIZE) <= room.max(r - ri) && room >= LABEL_SIZE {
-                    labels.push((cx + rr * mid.sin(), cy - rr * mid.cos(), t, on(fill)));
+            let mid = a + sweep / 2.0;
+            let out = r * pulled(s, j);
+            let (x, y) = (cx + out * mid.sin(), cy - out * mid.cos());
+            wedge(ctx, &Ring { cx: x, cy: y, outer: r, inner: ri, stroke: Some((WHITE, 1.5)) }, a, sweep, fill);
+            if labels_on {
+                let t = text(j, *v);
+                if outside {
+                    let side = if mid.sin() > 0.2 {
+                        HAlign::Left
+                    } else if mid.sin() < -0.2 {
+                        HAlign::Right
+                    } else {
+                        HAlign::Center
+                    };
+                    let level = if mid.cos() > 0.5 {
+                        VAlign::Bottom
+                    } else if mid.cos() < -0.5 {
+                        VAlign::Top
+                    } else {
+                        VAlign::Middle
+                    };
+                    labels.push((x + (r + 4.0) * mid.sin(), y - (r + 4.0) * mid.cos(), t, TEXT, (side, level)));
+                } else if fits(ctx, &t, sweep, r) {
+                    let rr = if ri > 0.0 { (r + ri) / 2.0 } else { r * 0.65 };
+                    labels.push((x + rr * mid.sin(), y - rr * mid.cos(), t, on(fill), (HAlign::Center, VAlign::Middle)));
                 }
             }
         }
         a += sweep;
     }
-    for (x, y, t, c) in labels {
-        ctx.text(x, y, &t, LABEL_SIZE, c, (HAlign::Center, VAlign::Middle));
+    for (x, y, t, c, align) in labels {
+        draw_label(ctx, x, y, &t, c, align);
     }
+}
+
+/// How far slice `j` is pulled out, as a fraction of the pie's radius (Excel allows 400%).
+fn pulled(s: &SeriesData, j: usize) -> f32 {
+    s.point(j).and_then(|p| p.explosion).unwrap_or(s.explosion).min(400) as f32 / 100.0
 }
 
 /// Excel's doughnut: every series is one concentric ring, the first series innermost (measured in
@@ -314,18 +359,18 @@ pub(super) fn doughnut(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx)
         }
         let n = slices.len();
         budget = budget.saturating_sub(n);
-        let f = Fmt::new(&s.number_format);
+        let label = Labeler::new(s, true);
         let mut a = start;
         for (j, v) in slices {
             let sweep = (v / total) as f32 * TAU;
             if sweep > 1e-4 {
-                let fill = point_color(data, j);
+                let fill = s.point(j).and_then(|p| p.color).unwrap_or_else(|| point_color(data, j));
                 wedge(ctx, &ring, a, sweep, fill);
-                if chart.data_labels && n <= MAX_LABELS {
-                    let t = f.format(s.values.get(j).copied().flatten().unwrap_or(0.0), None);
+                if chart.data_labels && label.on() && n <= MAX_LABELS {
+                    let t = label.text(&cat_label(data, j), s.values.get(j).copied().flatten().unwrap_or(0.0), Some(v / total));
                     let mid = a + sweep / 2.0;
                     let rr = (outer + inner) / 2.0;
-                    if ctx.tw(&t, LABEL_SIZE) <= (sweep * rr).max(outer - inner) && sweep * rr >= LABEL_SIZE {
+                    if label_size(ctx, &t).0 <= (sweep * rr).max(outer - inner) && sweep * rr >= LABEL_SIZE {
                         labels.push((cx + rr * mid.sin(), cy - rr * mid.cos(), t, on(fill)));
                     }
                 }
@@ -334,7 +379,7 @@ pub(super) fn doughnut(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx)
         }
     }
     for (x, y, t, c) in labels {
-        ctx.text(x, y, &t, LABEL_SIZE, c, (HAlign::Center, VAlign::Middle));
+        draw_label(ctx, x, y, &t, c, (HAlign::Center, VAlign::Middle));
     }
 }
 
@@ -448,8 +493,11 @@ pub(super) fn radar(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     }
     let (cx, cy) = (area.cx(), area.cy());
     let (lo, hi) = value_range(data.series.iter().flat_map(|s| s.values.iter().flatten().copied())).unwrap_or((0.0, 0.0));
-    let sc = nice_scale(lo, hi, true);
-    let f = Fmt::new(data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General"));
+    let axis = &chart.axes.y;
+    let above_zero = data.series.iter().flat_map(|s| s.values.iter().flatten().copied()).filter(|v| *v > 0.0);
+    let sc = axis_scale(lo, hi, true, above_zero.reduce(f64::min), axis);
+    let source = data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General");
+    let f = Fmt::new(axis.number_format.as_deref().unwrap_or(source));
     let ang = |j: usize| j as f32 / ncat as f32 * TAU;
     let pt = |a: f32, rr: f32| [cx + rr * a.sin(), cy - rr * a.cos()];
     let ticks = sc.ticks();
@@ -467,7 +515,7 @@ pub(super) fn radar(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
             ctx.line(ring, GRID, 0.75);
         }
         if ti % every == 0 {
-            ctx.text(cx - 3.0, cy - rr, &f.format(t, Some(sc.step)), LABEL_SIZE * 0.9, TEXT, (HAlign::Right, VAlign::Middle));
+            ctx.text(cx - 3.0, cy - rr, &f.format(t, sc.label_step()), LABEL_SIZE * 0.9, TEXT, (HAlign::Right, VAlign::Middle));
         }
     }
     let step = ncat.div_ceil(72).max(1);
@@ -494,11 +542,13 @@ pub(super) fn radar(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
         ctx.text(p[0], p[1], &t, LABEL_SIZE, TEXT, (align, valign));
     }
     for s in &data.series {
-        let mut pts: Vec<[f32; 2]> = (0..ncat).map(|j| pt(ang(j), sc.frac(s.values.get(j).copied().flatten().unwrap_or(sc.min)) * r)).collect();
+        let mut pts: Vec<[f32; 2]> =
+            (0..ncat).map(|j| pt(ang(j), sc.frac(s.values.get(j).copied().flatten().unwrap_or(sc.min)).clamp(0.0, 1.0) * r)).collect();
         if let Some(p) = pts.first().copied() {
             pts.push(p);
         }
-        ctx.line(pts, s.color, 2.0);
+        let width = s.line_width.filter(|w| w.is_finite() && *w > 0.0).map_or(2.0, |w| w.clamp(0.25, 24.0));
+        ctx.out.push(Prim::Line { pts, color: s.color, width, dash: s.line_dashed });
     }
 }
 
@@ -573,8 +623,10 @@ pub(super) fn stock(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     }
     let labels: Vec<String> = (0..ncat).map(|j| cat_label(data, j)).collect();
     let Some((lo, hi)) = value_range(data.series.iter().flat_map(|s| s.values.iter().flatten().copied())) else { return };
-    let ys = nice_scale(lo, hi, false);
-    let f = Fmt::new(data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General"));
+    let axis = &chart.axes.y;
+    let ys = axis_scale(lo, hi, false, Some(lo), axis);
+    let source = data.series.first().map(|s| s.number_format.as_str()).unwrap_or("General");
+    let f = Fmt::new(axis.number_format.as_deref().unwrap_or(source));
     let plot = frame(ctx, area, CatAxis::Labels(&labels, &[]), &ValAxis { scale: ys, fmt: &f }, None, false, chart.gridlines);
     if !plot.ok() {
         return;
@@ -590,7 +642,7 @@ pub(super) fn stock(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     let get = |s: Option<&SeriesData>, j: usize| s.and_then(|s| s.values.get(j).copied().flatten());
     let cw = plot.w / ncat as f32;
     let tick = (cw * 0.25).max(1.0);
-    let vy = |v: f64| plot.bottom() - ys.frac(v) * plot.h;
+    let vy = |v: f64| plot.bottom() - ys.frac(v).clamp(0.0, 1.0) * plot.h;
     for j in 0..ncat {
         let c = plot.x + (j as f32 + 0.5) * cw;
         if let (Some(h), Some(l)) = (get(high, j), get(low, j)) {

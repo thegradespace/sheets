@@ -4146,6 +4146,54 @@ fn chart_set_doughnut_hole_and_angle() {
 }
 
 #[test]
+fn chart_set_value_axis_and_label_content() {
+    let mut s = s();
+    chart_data(&mut s);
+    s.execute("insert.chart", json!({"type": "pie", "range": "A1:B7"})).unwrap();
+    let chart = |s: &Session| s.doc().unwrap().wb.active().unwrap().charts[0].clone();
+    // Percentages asked for on their own: the values don't come with them.
+    s.execute("chart.set", json!({"labelPercent": true})).unwrap();
+    let l = chart(&s).series[0].labels.clone().unwrap();
+    assert!(chart(&s).data_labels && l.percent && !l.value);
+    s.execute("chart.set", json!({"labelCategory": true, "axisMin": 10, "axisMax": 500, "axisStep": 45.5, "logScale": true})).unwrap();
+    reopen(&mut s);
+    let c = chart(&s);
+    assert!(c.series[0].labels.as_ref().is_some_and(|l| l.percent && l.category && !l.value));
+    // The last one off turns labels off, and the plain switch then gives the values back.
+    s.execute("chart.set", json!({"labelCategory": false, "labelPercent": false})).unwrap();
+    assert!(!chart(&s).data_labels);
+    s.execute("chart.set", json!({"dataLabels": true})).unwrap();
+    assert!(chart(&s).data_labels && chart(&s).series[0].labels.is_none());
+
+    s.execute("chart.set", json!({"type": "column", "axisMin": 10, "axisMax": 500, "axisStep": 45.5, "logScale": true})).unwrap();
+    reopen(&mut s);
+    let y = chart(&s).axes.y;
+    assert_eq!((y.min, y.max, y.major, y.log_base), (Some(10.0), Some(500.0), Some(45.5), Some(10.0)));
+    for wrong in [json!({"axisMin": 600}), json!({"axisMax": "x"}), json!({"axisStep": 0}), json!({"axisMin": -1})] {
+        assert!(s.execute("chart.set", wrong.clone()).is_err(), "{wrong}");
+    }
+    assert_eq!(chart(&s).axes.y, y);
+    s.execute("chart.set", json!({"axisMin": null, "axisMax": null, "axisStep": null, "logScale": false})).unwrap();
+    assert_eq!(chart(&s).axes.y, Default::default());
+}
+
+/// The cells custom error bars read move with a row put in above them.
+#[test]
+fn error_bar_references_follow_inserted_rows() {
+    use gridcraft_model::{ErrorAmount, ErrorBars};
+    let mut s = s();
+    chart_data(&mut s);
+    s.execute("insert.chart", json!({"type": "column", "range": "A1:B7"})).unwrap();
+    let amount = ErrorAmount::Custom { plus: Some("Sheet1!$C$2:$C$7".into()), minus: None };
+    let wb = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().wb);
+    wb.sheet_mut(0).unwrap().charts[0].series[0].error_bars = vec![ErrorBars { amount, ..ErrorBars::default() }];
+    s.execute("home.insertRows", json!({"rows": "1:2"})).unwrap();
+    let c = &s.doc().unwrap().wb.sheet(0).unwrap().charts[0];
+    let ErrorAmount::Custom { plus, .. } = &c.series[0].error_bars[0].amount else { panic!() };
+    assert_eq!(plus.as_deref().map(|p| p.replace('$', "")).as_deref(), Some("Sheet1!C4:C9"));
+}
+
+#[test]
 fn scatter_of_two_columns_is_one_series_with_the_first_as_x() {
     let mut s = s();
     s.execute("range.setValues", json!({"range": "A1", "values": [["X", "Y"], [1, 10], [2, 20], [3, 30]]})).unwrap();
@@ -6474,6 +6522,7 @@ fn a_multi_level_pivot_chart_draws_one_label_per_point_after_saves() {
         pivot: Some("Graph!PivotTable1".into()),
         first_slice_angle: 0,
         hole_size: 50,
+        axes: Default::default(),
     });
     let labels = ["Ottawa", "Toronto", "Boston", "NYC"];
     for _ in 0..2 {

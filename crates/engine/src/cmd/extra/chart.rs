@@ -42,7 +42,7 @@ pub(super) fn add_element(s: &mut Session, p: &Json) -> Result<Json> {
                     }
                 }
             }
-            "dataLabels" => c.data_labels = on,
+            "dataLabels" => c.show_data_labels(on),
             "dataTable" => crate::cmd::insert::update_data_table(c, p, Some(on))?,
             "gridlines" => c.gridlines = on,
             "axisTitles" => {
@@ -131,7 +131,7 @@ pub(super) fn quick_layout(s: &mut Session, p: &Json) -> Result<Json> {
             _ => (LegendPos::Right, false, true, false),
         };
         c.legend = legend;
-        c.data_labels = labels;
+        c.show_data_labels(labels);
         c.gridlines = grid;
         if axes {
             c.x_title.get_or_insert_with(|| "Axis Title".into());
@@ -161,6 +161,9 @@ pub(super) fn change_colors(s: &mut Session, p: &Json) -> Result<Json> {
                     _ => None,
                 },
             };
+            // New colours reach every point: a slice coloured on its own takes its new one too.
+            se.points.iter_mut().for_each(|p| p.color = None);
+            se.points.retain(|p| p.explosion.is_some());
         }
         Ok(())
     })

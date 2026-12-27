@@ -413,11 +413,19 @@ fn chart_sheet_usable(wb: &Workbook, p: &Preserved, s: &PreservedSheet, usable: 
 /// changes the drawing, which GridCraft writes), every sheet the kept formulas name still exists
 /// under the same name (a rename or delete would leave them pointing at nothing), and the kept
 /// XML still parses. `None` means: write the chart from the model.
-pub fn kept_chart<'a>(wb: &Workbook, sheet: &'a Sheet, ch: &Chart) -> Option<&'a PreservedChart> {
+///
+/// A chart whose titles or legend alone changed is kept too, with those edited in its XML.
+pub fn kept_chart<'a>(wb: &Workbook, sheet: &'a Sheet, ch: &Chart) -> Option<Cow<'a, PreservedChart>> {
     let k = sheet.preserved.as_deref()?.charts.iter().find(|k| k.id == ch.id)?;
-    if unplaced(ch) != k.chart || !k.parts.iter().any(|q| normalize(&q.name) == normalize(&k.part)) {
-        return None;
-    }
+    let at = k.parts.iter().position(|q| normalize(&q.name) == normalize(&k.part))?;
+    let k = if unplaced(ch) == k.chart {
+        Cow::Borrowed(k)
+    } else {
+        let data = super::chart_edit::edited(&k.parts.get(at)?.data, &k.chart, ch)?;
+        let mut k = k.clone();
+        k.parts.get_mut(at)?.data = data.into();
+        Cow::Owned(k)
+    };
     let names: Vec<Vec<String>> = k.parts.iter().map(plotted_sheets).collect::<Option<_>>()?;
     names.iter().flatten().all(|n| wb.sheets.iter().any(|w| same_sheet(&w.name, n))).then_some(k)
 }

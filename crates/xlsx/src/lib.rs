@@ -13,6 +13,7 @@
 
 mod array_formula;
 mod chart;
+mod chart_format;
 mod chartex;
 mod controls;
 mod crypto;

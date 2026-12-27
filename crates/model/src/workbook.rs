@@ -550,18 +550,16 @@ impl Workbook {
                 .iter()
                 .any(|ch| {
                     ch.source.as_deref().is_some_and(changes)
-                        || ch.series.iter().any(|se| {
-                            changes(&se.values)
-                                || [&se.categories, &se.bubble_sizes].into_iter().flatten().any(|t| changes(t))
-                                || se.name.as_deref().is_some_and(|t| !label(t, si) && changes(t))
-                        })
+                        || ch
+                            .series
+                            .iter()
+                            .any(|se| se.references().any(|t| changes(t)) || se.name.as_deref().is_some_and(|t| !label(t, si) && changes(t)))
                 })
                 .then(|| {
                     let mut v = sh.charts.clone();
                     for ch in &mut v {
                         for se in &mut ch.series {
-                            rewrite_text(&mut se.values, &f);
-                            for t in [&mut se.categories, &mut se.bubble_sizes].into_iter().flatten() {
+                            for t in se.references_mut() {
                                 rewrite_text(t, &f);
                             }
                             if let Some(t) = se.name.as_mut().filter(|t| !label(t, si)) {

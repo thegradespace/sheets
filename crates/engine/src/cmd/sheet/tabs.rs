@@ -147,8 +147,8 @@ pub(super) fn move_sheet(s: &mut Session, p: &Json) -> Result<Json> {
             };
             for ch in &mut sh.charts {
                 for se in &mut ch.series {
-                    fix(&mut se.values);
-                    for t in [&mut se.categories, &mut se.name, &mut se.bubble_sizes].into_iter().flatten() {
+                    se.references_mut().for_each(&fix);
+                    if let Some(t) = se.name.as_mut() {
                         fix(t);
                     }
                 }

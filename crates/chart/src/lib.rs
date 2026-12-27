@@ -20,7 +20,7 @@ mod trend;
 #[cfg(test)]
 mod tests;
 
-pub use gridcraft_model::{Chart, ChartKind, LegendPos, SparklineKind, Trendline, TrendlineKind};
+pub use gridcraft_model::{AxisFormat, Chart, ChartKind, DataLabels, LegendPos, SparklineKind, Trendline, TrendlineKind};
 use serde::{Deserialize, Serialize};
 
 pub use axis::{Scale, format_number, nice_scale};
@@ -155,6 +155,50 @@ pub struct SeriesData {
     pub trendlines: Vec<TrendlineData>,
     /// Number format code of the source values ("General" by default).
     pub number_format: String,
+    /// Line width in points; `None` = the chart style's.
+    #[serde(default)]
+    pub line_width: Option<f32>,
+    #[serde(default)]
+    pub line_dashed: bool,
+    /// What the labels say while the chart shows labels.
+    #[serde(default)]
+    pub labels: DataLabels,
+    #[serde(default)]
+    pub error_bars: Vec<ErrorBarData>,
+    /// Points with a colour or distance of their own, sorted by index.
+    #[serde(default)]
+    pub points: Vec<PointData>,
+    /// Distance every slice is pulled out, as a percentage of the pie's radius.
+    #[serde(default)]
+    pub explosion: u32,
+}
+
+impl SeriesData {
+    pub(crate) fn point(&self, j: usize) -> Option<&PointData> {
+        self.points.binary_search_by_key(&j, |p| p.index as usize).ok().and_then(|i| self.points.get(i))
+    }
+}
+
+/// A point formatted on its own, its colour resolved against the theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PointData {
+    pub index: u32,
+    pub color: Option<Rgba>,
+    pub explosion: Option<u32>,
+}
+
+/// Error bars to draw: the values each point's bar runs between.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ErrorBarData {
+    /// Along the X values.
+    pub horizontal: bool,
+    pub low: Vec<Option<f64>>,
+    pub high: Vec<Option<f64>>,
+    pub low_cap: bool,
+    pub high_cap: bool,
+    pub color: Rgba,
+    pub width: Option<f32>,
+    pub dashed: bool,
 }
 
 /// A trendline to draw: the model settings with the line colour resolved against the theme.
@@ -177,6 +221,12 @@ impl Default for SeriesData {
             smooth: false,
             trendlines: vec![],
             number_format: "General".into(),
+            line_width: None,
+            line_dashed: false,
+            labels: DataLabels::default(),
+            error_bars: vec![],
+            points: vec![],
+            explosion: 0,
         }
     }
 }

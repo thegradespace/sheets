@@ -7,6 +7,7 @@ use crate::*;
 
 mod budget;
 mod data_table;
+mod format;
 
 const ALL_KINDS: [ChartKind; 28] = [
     ChartKind::ColumnClustered,
@@ -55,6 +56,7 @@ fn chart(kind: ChartKind) -> Chart {
         first_slice_angle: 0,
         x_title: Some("Quarter".into()),
         y_title: Some("Revenue".into()),
+        axes: Default::default(),
         source: None,
         by_rows: false,
         pivot: None,
@@ -73,6 +75,7 @@ fn series(name: &str, values: &[f64], color: Rgba, kind: ChartKind) -> SeriesDat
         smooth: false,
         trendlines: Vec::new(),
         number_format: "$#,##0".into(),
+        ..Default::default()
     }
 }
 
@@ -554,6 +557,7 @@ fn resolve_from_workbook() {
             // References use their cells' format, whatever the series says.
             number_format: Some("0%".into()),
             innermost_categories: false,
+            ..Default::default()
         },
         Series {
             name: None,
@@ -568,6 +572,7 @@ fn resolve_from_workbook() {
             trendlines: Vec::new(),
             number_format: None,
             innermost_categories: false,
+            ..Default::default()
         },
         Series {
             name: Some("Literal".into()),
@@ -582,6 +587,7 @@ fn resolve_from_workbook() {
             trendlines: Vec::new(),
             number_format: Some("0.0%".into()),
             innermost_categories: false,
+            ..Default::default()
         },
     ];
     let d = resolve(&wb, 0, &c);
@@ -624,6 +630,7 @@ fn resolve_from_workbook() {
             trendlines: Vec::new(),
             number_format: None,
             innermost_categories: false,
+            ..Default::default()
         },
         Series {
             name: None,
@@ -638,6 +645,7 @@ fn resolve_from_workbook() {
             trendlines: Vec::new(),
             number_format: None,
             innermost_categories: false,
+            ..Default::default()
         },
     ];
     let d = resolve(&wb, 0, &c);
@@ -657,6 +665,7 @@ fn resolve_from_workbook() {
         trendlines: Vec::new(),
         number_format: None,
         innermost_categories: false,
+        ..Default::default()
     }];
     let d = resolve(&wb, 0, &c);
     assert_eq!(d.series[0].x.as_ref().map(|x| x.len()), Some(3));
@@ -677,6 +686,7 @@ fn resolve_from_workbook() {
         trendlines: Vec::new(),
         number_format: None,
         innermost_categories: false,
+        ..Default::default()
     }];
     let d = resolve(&wb, 7, &c);
     assert_eq!(d.series.len(), 1);
@@ -991,6 +1001,7 @@ fn fuzz_random_data_and_sizes() {
                     })
                     .collect(),
                 number_format: ["General", "$#,##0", "0.00%", "yyyy-mm-dd", "#,##0.0;[Red]-#,##0.0", "@"][(r.next() % 6) as usize].into(),
+                ..Default::default()
             })
             .collect();
         let ncat = (r.next() % 50) as usize;
@@ -1384,6 +1395,7 @@ fn pie_points_follow_workbook_theme() {
         trendlines: Vec::new(),
         number_format: None,
         innermost_categories: false,
+        ..Default::default()
     }];
     let d = resolve(&wb, 0, &c);
     let expected = vec![series_color(&wb.theme, 0), series_color(&wb.theme, 1)];
@@ -1506,10 +1518,10 @@ fn drawing_and_resolving_agree_on_the_combo_plot_kind() {
 
 #[test]
 fn ticks_of_a_scale_off_the_step_grid_start_at_its_min() {
-    let s = Scale { min: 3.0, max: 7.0, step: 4.0 };
+    let s = Scale { min: 3.0, max: 7.0, step: 4.0, ..Scale::default() };
     assert_eq!(s.ticks(), vec![3.0, 7.0]);
     // Aligned scales still snap float error away.
-    let s = Scale { min: 0.0, max: 1.0, step: 0.1 };
+    let s = Scale { min: 0.0, max: 1.0, step: 0.1, ..Scale::default() };
     assert!((s.ticks()[3] - 0.3).abs() < 1e-12 && s.ticks()[0] == 0.0);
 }
 
@@ -1838,6 +1850,7 @@ fn volatile_series_formulas_are_detected() {
             trendlines: vec![],
             innermost_categories: false,
             number_format: None,
+            ..Default::default()
         });
         c
     };
@@ -1870,6 +1883,7 @@ fn volatile_defined_names_are_followed() {
             trendlines: vec![],
             innermost_categories: false,
             number_format: None,
+            ..Default::default()
         });
         c
     };

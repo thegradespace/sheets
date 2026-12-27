@@ -11,12 +11,16 @@ use gridcraft_model::LegendPos;
 pub enum Swatch {
     Box,
     Line,
+    Dash,
     LineMarker,
     Marker,
 }
 
 /// Colour of point `j` for charts that colour by point (pie, doughnut, treemap, sunburst).
 pub(super) fn point_color(data: &ChartData, j: usize) -> Rgba {
+    if let Some(c) = data.series.first().and_then(|s| s.point(j)).and_then(|p| p.color) {
+        return c;
+    }
     match (j, data.series.first()) {
         (0, Some(s)) => s.color,
         _ => j.checked_rem(data.palette.len()).and_then(|k| data.palette.get(k)).copied().unwrap_or_else(|| series_color(&Theme::default(), j)),
@@ -58,7 +62,7 @@ pub fn legend_entries(chart: &Chart, data: &ChartData) -> Vec<(String, Rgba, Swa
                 .map(|s| {
                     let sw = match s.kind {
                         ChartKind::Line | ChartKind::LineStacked | ChartKind::LineStacked100 | ChartKind::Radar | ChartKind::ScatterLines => {
-                            Swatch::Line
+                            if s.line_dashed { Swatch::Dash } else { Swatch::Line }
                         }
                         ChartKind::LineMarkers | ChartKind::LineStacked100Markers => Swatch::LineMarker,
                         ChartKind::Scatter | ChartKind::Bubble => Swatch::Marker,
@@ -88,6 +92,7 @@ pub(super) fn draw_swatch(ctx: &mut Ctx, sw: Swatch, x: f32, yc: f32, s: f32, co
     match sw {
         Swatch::Box => ctx.rect(x, yc - s / 2.0, s, s, color, None),
         Swatch::Line => ctx.hline(x, x + 2.0 * s, yc, color, 2.0),
+        Swatch::Dash => ctx.out.push(Prim::Line { pts: vec![[x, yc], [x + 2.0 * s, yc]], color, width: 2.0, dash: true }),
         Swatch::LineMarker => {
             ctx.hline(x, x + 2.0 * s, yc, color, 2.0);
             ctx.out.push(Prim::Circle { cx: x + s, cy: yc, r: s * 0.35, fill: Some(color), stroke: None });

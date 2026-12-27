@@ -2,10 +2,10 @@
 
 use gridcraft_calc::evaluate;
 use gridcraft_core::{CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value, category_levels, number_to_text};
-use gridcraft_model::{Chart, ChartKind, Theme, Workbook, style::apply_tint};
+use gridcraft_model::{Chart, ChartKind, Color, ErrorAmount, ErrorBarSides, ErrorBars, LineDash, Theme, Workbook, style::apply_tint};
 use gridcraft_numfmt::{NumberFormat, format_value};
 
-use crate::{ChartData, Rgba, SeriesData, TrendlineData};
+use crate::{ChartData, ErrorBarData, PointData, Rgba, SeriesData, TrendlineData};
 
 /// Cap on points per series (keeps whole-column references from exploding).
 pub(crate) const MAX_POINTS: usize = 100_000;
@@ -186,12 +186,7 @@ fn eval_list_in(wb: &Workbook, sheet: usize, formula: &str, limit: usize, depth:
 /// established is not cached.
 pub fn has_volatile_series(wb: &Workbook, sheet: usize, ch: &Chart) -> bool {
     let mut seen = Seen::new();
-    ch.series.iter().any(|s| {
-        [s.name.as_deref(), s.categories.as_deref(), Some(s.values.as_str()), s.bubble_sizes.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|f| formula_volatile(wb, sheet, f, 0, &mut seen))
-    })
+    ch.series.iter().any(|s| s.name.iter().chain(s.references()).any(|f| formula_volatile(wb, sheet, f, 0, &mut seen)))
 }
 
 /// Names followed inside names before a formula counts as volatile.
@@ -479,6 +474,62 @@ fn series_name(wb: &Workbook, sheet: usize, name: &str) -> String {
     t.to_string()
 }
 
+fn rgba(wb: &Workbook, c: &Color) -> Option<Rgba> {
+    c.resolve(&wb.theme).map(|[r, g, b]| [r, g, b, 0xFF])
+}
+
+/// Excel's own line colour for error bars.
+const ERROR_BAR: Rgba = [0x59, 0x59, 0x59, 0xFF];
+
+/// The ends of a series' error bars, from its values (or X values for horizontal bars).
+fn error_bars(wb: &Workbook, sheet: usize, e: &ErrorBars, values: &[Option<f64>], x: Option<&[Option<f64>]>, limit: usize) -> Option<ErrorBarData> {
+    let numbered: Vec<Option<f64>>;
+    let vals = match (e.horizontal, x) {
+        (false, _) => values,
+        (true, Some(x)) => x,
+        // Points without X values are numbered from 1.
+        (true, None) => {
+            numbered = (1..=values.len()).map(|i| Some(i as f64)).collect();
+            &numbered
+        }
+    };
+    let n = vals.iter().flatten().count() as f64;
+    let mean = vals.iter().flatten().sum::<f64>() / n.max(1.0);
+    let deviation = if n > 1.0 { (vals.iter().flatten().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() } else { 0.0 };
+    let amounts = |f: &Option<String>| f.as_deref().map(|f| nums(wb, sheet, f, limit)).unwrap_or_default();
+    let (plus, minus) = match &e.amount {
+        ErrorAmount::Custom { plus, minus } => (amounts(plus), amounts(minus)),
+        _ => (vec![], vec![]),
+    };
+    // One amount given for every point is used for all of them.
+    let nth = |list: &[Option<f64>], j: usize| if list.len() == 1 { list.first() } else { list.get(j) }.copied().flatten().unwrap_or(0.0);
+    let (up, down) = (e.sides != ErrorBarSides::Minus, e.sides != ErrorBarSides::Plus);
+    let ends = |(j, v): (usize, &Option<f64>)| {
+        let v = (*v)?;
+        let (middle, plus, minus) = match e.amount {
+            ErrorAmount::Fixed(a) => (v, a, a),
+            ErrorAmount::Percentage(p) => (v, v.abs() * p / 100.0, v.abs() * p / 100.0),
+            // Excel draws standard deviations about the mean, not about each point.
+            ErrorAmount::StandardDeviation(k) => (mean, deviation * k, deviation * k),
+            ErrorAmount::StandardError => (v, deviation / n.sqrt(), deviation / n.sqrt()),
+            ErrorAmount::Custom { .. } => (v, nth(&plus, j), nth(&minus, j)),
+        };
+        let (lo, hi) = (if down { middle - minus } else { middle }, if up { middle + plus } else { middle });
+        (lo.is_finite() && hi.is_finite() && lo != hi).then_some((lo, hi))
+    };
+    let (low, high): (Vec<_>, Vec<_>) = vals.iter().enumerate().map(ends).map(|e| (e.map(|e| e.0), e.map(|e| e.1))).unzip();
+    low.iter().any(Option::is_some).then(|| ErrorBarData {
+        horizontal: e.horizontal,
+        low,
+        high,
+        low_cap: down && !e.no_end_cap,
+        high_cap: up && !e.no_end_cap,
+        color: e.color.as_ref().and_then(|c| rgba(wb, c)).unwrap_or(ERROR_BAR),
+        width: e.width,
+        dashed: e.dash.is_some_and(|d| d != LineDash::Solid),
+    })
+}
+
 /// Evaluates a chart's series formulas: names, values, categories (default "1", "2", …), X
 /// values (scatter/bubble), bubble sizes, number formats and colours (explicit, else the
 /// default palette derived from the workbook theme accents).
@@ -527,6 +578,15 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
             })
             .collect::<Vec<_>>();
         trend_left = trend_left.saturating_sub(trendlines.len());
+        let error_bars = s.error_bars.iter().take(2).filter_map(|e| error_bars(wb, sheet, e, &values, x.as_deref(), limit)).collect();
+        let mut points: Vec<PointData> = s
+            .points
+            .iter()
+            .filter(|p| (p.index as usize) < values.len())
+            .map(|p| PointData { index: p.index, color: p.color.as_ref().and_then(|c| rgba(wb, c)), explosion: p.explosion })
+            .collect();
+        points.sort_by_key(|p| p.index);
+        points.dedup_by_key(|p| p.index);
         series.push(SeriesData {
             name,
             values,
@@ -541,6 +601,12 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
                 Some(code) if s.values.trim_start().starts_with('{') => code.clone(),
                 _ => ref_format(wb, sheet, &s.values),
             },
+            line_width: s.line_width,
+            line_dashed: s.line_dash.is_some_and(|d| d != LineDash::Solid),
+            labels: s.labels.clone().unwrap_or_default(),
+            error_bars,
+            points,
+            explosion: s.explosion,
         });
     }
     let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
