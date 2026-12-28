@@ -24,6 +24,7 @@ type DetailsCache = ((u64, u64, usize, usize), Option<std::collections::HashSet<
 /// Cached fill-menu trend entries (label, mode), keyed by (doc uid, revision, sheet, source, dragged range).
 pub type FillTrendsCache = ((u64, u64, usize, RangeRef, RangeRef), Vec<(&'static str, &'static str)>);
 
+mod access;
 mod active_row;
 pub use active_row::active_row_band;
 mod cell_paint;

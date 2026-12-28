@@ -144,25 +144,76 @@ pub fn fields_to_codes(text: &str) -> String {
     out
 }
 
-/// One header/footer section: its text and whether `&B` made it bold.
+/// One header/footer section: its text, and that text in the pieces its codes format.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HfSection {
+    pub text: String,
+    /// The look after the section's last code.
+    pub bold: bool,
+    pub italic: bool,
+    pub size: Option<f32>,
+    pub color: Option<[u8; 3]>,
+    /// The text in order, each piece with the look its codes gave it.
+    pub runs: Vec<HfRun>,
+}
+
+/// A piece of a header/footer section with one look.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HfRun {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
     pub size: Option<f32>,
+    pub color: Option<[u8; 3]>,
+}
+
+impl HfRun {
+    /// Its text size in points before any scaling.
+    pub fn points(&self) -> f32 {
+        self.size.unwrap_or(10.0).clamp(1.0, 72.0)
+    }
+}
+
+impl HfSection {
+    /// Appends `s` in the section's current look.
+    fn push(&mut self, s: &str) {
+        if s.is_empty() || self.text.len().saturating_add(s.len()) > MAX_SECTION_BYTES {
+            return;
+        }
+        self.text.push_str(s);
+        let (bold, italic, size, color) = (self.bold, self.italic, self.size, self.color);
+        match self.runs.last_mut() {
+            Some(run) if (run.bold, run.italic, run.size, run.color) == (bold, italic, size, color) => run.text.push_str(s),
+            _ => self.runs.push(HfRun { text: s.to_string(), bold, italic, size, color }),
+        }
+    }
+
+    /// The section line by line (at most 20): each line's pieces, and the points its tallest one is. An empty line is as
+    /// tall as the piece it is in.
+    pub fn lines(&self) -> Vec<(Vec<HfRun>, f32)> {
+        let mut lines: Vec<(Vec<HfRun>, f32)> = vec![(Vec::new(), 0.0)];
+        for run in &self.runs {
+            for (i, part) in run.text.split('\n').enumerate() {
+                if i > 0 {
+                    lines.push((Vec::new(), 0.0));
+                }
+                let Some(line) = lines.last_mut() else { continue };
+                if !part.is_empty() {
+                    line.0.push(HfRun { text: part.to_string(), ..run.clone() });
+                    line.1 = line.1.max(run.points());
+                } else if line.0.is_empty() {
+                    line.1 = run.points();
+                }
+            }
+        }
+        lines.truncate(20);
+        lines
+    }
 }
 
 /// Most bytes one section's expanded text may hold. A code like `&A` adds the whole sheet name
 /// (or file path) each time it appears, and a JSON workbook's names have no length limit.
 const MAX_SECTION_BYTES: usize = 64 * 1024;
-
-/// Appends `s` unless the section would pass [`MAX_SECTION_BYTES`]; what doesn't fit is left out.
-fn push_field(text: &mut String, s: &str) {
-    if text.len().saturating_add(s.len()) <= MAX_SECTION_BYTES {
-        text.push_str(s);
-    }
-}
 
 /// Expands a header/footer string into its left, centre and right sections.
 pub fn expand_header_footer(spec: &str, cx: &HfContext) -> [HfSection; 3] {
@@ -173,10 +224,12 @@ pub fn expand_header_footer(spec: &str, cx: &HfContext) -> [HfSection; 3] {
     while i < chars.len() {
         let c = chars[i];
         if c != '&' {
+            // A line ends with a line feed, a carriage return (sensitivity labels write those) or both.
+            let ends = c == '\r';
             if let Some(s) = out.get_mut(cur) {
-                s.text.push(c);
+                s.push((if ends { '\n' } else { c }).encode_utf8(&mut [0; 4]));
             }
-            i += 1;
+            i += 1 + usize::from(ends && chars.get(i + 1) == Some(&'\n'));
             continue;
         }
         let Some(&code) = chars.get(i + 1) else { break };
@@ -198,15 +251,15 @@ pub fn expand_header_footer(spec: &str, cx: &HfContext) -> [HfSection; 3] {
                         i += 1 + digits.len();
                     }
                 }
-                push_field(&mut sec.text, &n.to_string());
+                sec.push(&n.to_string());
             }
-            'N' | 'n' => push_field(&mut sec.text, &cx.pages.to_string()),
-            'D' | 'd' => push_field(&mut sec.text, &cx.date),
-            'T' | 't' => push_field(&mut sec.text, &cx.time),
-            'A' | 'a' => push_field(&mut sec.text, &cx.sheet),
-            'F' | 'f' => push_field(&mut sec.text, &cx.file),
-            'Z' | 'z' => push_field(&mut sec.text, &cx.path),
-            '&' => sec.text.push('&'),
+            'N' | 'n' => sec.push(&cx.pages.to_string()),
+            'D' | 'd' => sec.push(&cx.date),
+            'T' | 't' => sec.push(&cx.time),
+            'A' | 'a' => sec.push(&cx.sheet),
+            'F' | 'f' => sec.push(&cx.file),
+            'Z' | 'z' => sec.push(&cx.path),
+            '&' => sec.push("&"),
             'B' | 'b' => sec.bold = !sec.bold,
             'I' | 'i' => sec.italic = !sec.italic,
             '"' => {
@@ -228,10 +281,16 @@ pub fn expand_header_footer(spec: &str, cx: &HfContext) -> [HfSection; 3] {
                     sec.size = Some(v.clamp(1.0, 409.0));
                 }
             }
-            // Underline, strike, super/subscript, colour, picture: not rendered.
             'K' | 'k' => {
+                // Six digits are an RGB colour; a theme colour (`01+000`) stays the text's own.
+                let code: String = chars[i..].iter().take(6).collect();
+                sec.color = u32::from_str_radix(&code, 16).ok().filter(|_| code.len() == 6 && !code.starts_with('+')).map(|v| {
+                    let [_, r, g, b] = v.to_be_bytes();
+                    [r, g, b]
+                });
                 i = (i + 6).min(chars.len());
             }
+            // Underline, strike, super/subscript, picture: not rendered.
             _ => {}
         }
     }
@@ -253,19 +312,26 @@ pub(super) fn draw_header_footer(pg: &mut Page, lay: &SheetLayout, which: gridcr
             if sec.text.trim().is_empty() {
                 continue;
             }
-            let size = sec.size.unwrap_or(10.0).clamp(1.0, 72.0) * text_scale;
-            let font = Font::styled(gridcraft_pdf::Family::Sans, sec.bold, sec.italic);
-            let lines: Vec<&str> = sec.text.split('\n').take(20).collect();
-            let n = lines.len() as f32;
-            for (j, line) in lines.iter().enumerate() {
-                let lw = gridcraft_pdf::text_width(font, size, line);
-                let x = match i {
+            let lines = sec.lines();
+            let height: f32 = lines.iter().map(|(_, size)| size * text_scale * 1.2).sum();
+            let last = lines.last().map_or(0.0, |(_, size)| size * text_scale);
+            // The baselines: a header's first line hangs from its margin, a footer's last one stands on its.
+            let mut top = if header { hm } else { ph - fm - last * 0.22 - last * 0.8 - (height - last * 1.2) };
+            for (runs, size) in &lines {
+                let line = size * text_scale;
+                let styled = |run: &HfRun| (Font::styled(gridcraft_pdf::Family::Sans, run.bold, run.italic), run.points() * text_scale);
+                let width: f32 = runs.iter().map(|run| gridcraft_pdf::text_width(styled(run).0, styled(run).1, &run.text)).sum();
+                let mut x = match i {
                     0 => l,
-                    1 => (pw - lw) / 2.0,
-                    _ => pw - r - lw,
+                    1 => (pw - width) / 2.0,
+                    _ => pw - r - width,
                 };
-                let y = if header { hm + size * 0.8 + j as f32 * size * 1.2 } else { ph - fm - size * 0.22 - (n - 1.0 - j as f32) * size * 1.2 };
-                pg.text(x, y, size, font, [0, 0, 0], line);
+                for run in runs {
+                    let (font, size) = styled(run);
+                    pg.text(x, top + line * 0.8, size, font, run.color.unwrap_or([0, 0, 0]), &run.text);
+                    x += gridcraft_pdf::text_width(font, size, &run.text);
+                }
+                top += line * 1.2;
             }
         }
     }

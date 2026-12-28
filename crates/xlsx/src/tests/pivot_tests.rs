@@ -263,7 +263,7 @@ fn pivot_package_structure() {
     let parts = unzip(&write_xlsx(&workbook()).unwrap());
     assert_pivot_content_types(&parts);
     assert_relationship_targets_exist(&parts);
-    let cache_ids = assert_workbook_cache_relationships(&parts);
+    let cache_ids = assert_workbook_cache_relationships(&parts, 3);
     assert_pivot_tables_reference_caches(&parts, &cache_ids);
     assert_sheet_pivot_relationships(&parts);
 }
@@ -306,11 +306,11 @@ fn assert_relationship_targets_exist(parts: &HashMap<String, Vec<u8>>) {
     }
 }
 
-fn assert_workbook_cache_relationships(parts: &HashMap<String, Vec<u8>>) -> HashSet<String> {
+fn assert_workbook_cache_relationships(parts: &HashMap<String, Vec<u8>>, count: usize) -> HashSet<String> {
     let workbook = xml::parse(parts.get("xl/workbook.xml").unwrap()).unwrap();
     let relationships = xml::parse(parts.get("xl/_rels/workbook.xml.rels").unwrap()).unwrap();
     let caches: Vec<&xml::El> = workbook.child("pivotCaches").unwrap().kids("pivotCache").collect();
-    assert_eq!(caches.len(), 3);
+    assert_eq!(caches.len(), count);
     let mut ids = HashSet::new();
     for cache in &caches {
         assert!(ids.insert(cache.attr("cacheId").unwrap().to_string()));
@@ -1030,4 +1030,88 @@ fn count_without_the_gridcraft_extension_reads_as_count() {
     assert_eq!(func(&marked(" subtotal=\"count\"")), PivotFunc::DistinctCount);
     assert_eq!(func(&marked("")), PivotFunc::Sum);
     assert_eq!(func(&marked(" subtotal=\"max\"")), PivotFunc::Max);
+}
+
+/// [`workbook`] saved, with what GridCraft doesn't model in its first PivotTable: a format of one
+/// of its items (bold, in the styles part) and an item no longer in the data.
+fn formatted_pivot() -> Vec<u8> {
+    let mut parts = unzip(&write_xlsx(&workbook()).unwrap());
+    let mut edit = |name: &str, from: &str, to: &str| {
+        let x = String::from_utf8(parts.remove(name).unwrap()).unwrap();
+        assert!(x.contains(from), "{name}: no {from} in {x}");
+        parts.insert(name.into(), x.replacen(from, to, 1).into_bytes());
+    };
+    edit(
+        "xl/pivotTables/pivotTable1.xml",
+        "<pivotTableStyleInfo",
+        r#"<formats count="1"><format dxfId="0"><pivotArea dataOnly="0" labelOnly="1" outline="0" fieldPosition="0"/></format></formats><pivotTableStyleInfo"#,
+    );
+    edit("xl/styles.xml", r#"<dxfs count="0"></dxfs>"#, r#"<dxfs count="1"><dxf><font><b/><color rgb="FFAB12CD"/></font></dxf></dxfs>"#);
+    let list: Vec<(&str, &[u8])> = parts.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+    super::make_zip(&list)
+}
+
+fn part(parts: &HashMap<String, Vec<u8>>, name: &str) -> String {
+    String::from_utf8(parts.get(name).unwrap_or_else(|| panic!("no {name}")).clone()).unwrap()
+}
+
+#[test]
+fn an_unchanged_pivot_keeps_the_formats_of_its_parts() {
+    let (mut wb, _) = read_xlsx(&formatted_pivot()).unwrap();
+    // Another differential format takes the first place in the styles part.
+    let style = Style { font: Font { italic: true, ..Font::default() }, ..Style::default() };
+    let rule = CfRule::Blanks { style: Box::new(style) };
+    wb.sheet_mut(0).unwrap().cond_formats.push(CondFormat { ranges: vec![rr("A1:A3")], rule, priority: 1, stop_if_true: false });
+    let bytes = write_xlsx(&wb).unwrap();
+    let parts = unzip(&bytes);
+    assert_pivot_content_types(&parts);
+    assert_relationship_targets_exist(&parts);
+    let ids = assert_workbook_cache_relationships(&parts, 3);
+    assert_pivot_tables_reference_caches(&parts, &ids);
+    let table = part(&parts, "xl/pivotTables/pivotTable1.xml");
+    let id: usize = table.split("<format dxfId=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
+    let styles = xml::parse(parts.get("xl/styles.xml").unwrap()).unwrap();
+    let dxf = styles.child("dxfs").unwrap().kids("dxf").nth(id).unwrap();
+    assert_eq!(dxf.path(&["font", "color"]).unwrap().attr("rgb"), Some("FFAB12CD"), "the format still names its own style");
+    assert!(part(&parts, "xl/pivotCache/pivotCacheDefinition1.xml").contains("refreshOnLoad=\"1\""));
+    // It opens as the same PivotTables, and saves the same way again.
+    let (again, _) = read_xlsx(&bytes).unwrap();
+    assert_eq!(again.sheet(1).unwrap().pivots, wb.sheet(1).unwrap().pivots);
+    assert!(part(&unzip(&write_xlsx(&again).unwrap()), "xl/pivotTables/pivotTable1.xml").contains("<formats"));
+}
+
+#[test]
+fn a_changed_pivot_is_written_from_the_model() {
+    let (mut wb, _) = read_xlsx(&formatted_pivot()).unwrap();
+    wb.sheet_mut(1).unwrap().pivots[0].grand_totals_rows ^= true;
+    let parts = unzip(&write_xlsx(&wb).unwrap());
+    assert_relationship_targets_exist(&parts);
+    let ids = assert_workbook_cache_relationships(&parts, 3);
+    assert_pivot_tables_reference_caches(&parts, &ids);
+    assert!(!part(&parts, "xl/pivotTables/pivotTable1.xml").contains("<formats"));
+    // Renaming the sheet its data is on changes its source: the old cache would name a missing one.
+    let (mut wb, _) = read_xlsx(&formatted_pivot()).unwrap();
+    wb.sheet_mut(1).unwrap().pivots[0].source = "Data!$A$1:$F$5".into();
+    assert!(!part(&unzip(&write_xlsx(&wb).unwrap()), "xl/pivotTables/pivotTable1.xml").contains("<formats"));
+}
+
+#[test]
+fn pivots_on_one_cache_share_it_when_kept() {
+    let mut parts = unzip(&formatted_pivot());
+    // The second PivotTable's cache is the first's.
+    let rels = "xl/pivotTables/_rels/pivotTable2.xml.rels";
+    let first = parts.get("xl/pivotTables/_rels/pivotTable1.xml.rels").unwrap().clone();
+    let first_table = parts.get("xl/pivotTables/pivotTable1.xml").unwrap().clone();
+    parts.insert(rels.into(), first);
+    let second = String::from_utf8(first_table).unwrap().replacen("name=\"", "name=\"Second", 1);
+    parts.insert("xl/pivotTables/pivotTable2.xml".into(), second.into_bytes());
+    let list: Vec<(&str, &[u8])> = parts.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+    let (wb, _) = read_xlsx(&super::make_zip(&list)).unwrap();
+    assert_eq!(wb.sheet(1).unwrap().pivots.len(), 3);
+    let out = unzip(&write_xlsx(&wb).unwrap());
+    assert_relationship_targets_exist(&out);
+    let ids = assert_workbook_cache_relationships(&out, 2);
+    assert_pivot_tables_reference_caches(&out, &ids);
+    let cache = |n: u32| part(&out, &format!("xl/pivotTables/_rels/pivotTable{n}.xml.rels"));
+    assert_eq!(cache(1), cache(2));
 }

@@ -1492,3 +1492,30 @@ fn a_line_of_formatted_text_is_cut_where_its_parts_meet() {
     assert_eq!(words(2, 6), ["e ", "tw"]);
     assert_eq!(words(4, 9), ["two t"]);
 }
+
+#[test]
+fn a_sensitivity_label_prints_as_it_does_in_excel() {
+    let spec = "&C\r&1#&\"Aptos\"&10&KFF0000 OFFICIAL";
+    let [_, c, _] = expand_header_footer(spec, &HfContext::default());
+    assert_eq!(c.text, "\n# OFFICIAL");
+    let lines = c.lines();
+    assert_eq!(lines.len(), 2);
+    let looks: Vec<_> = lines[1].0.iter().map(|r| (r.text.as_str(), r.points(), r.color)).collect();
+    assert_eq!(looks, [("#", 1.0, None), (" OFFICIAL", 10.0, Some([255, 0, 0]))]);
+    assert_eq!(expand_header_footer("a\r\nb", &HfContext::default())[1].text, "a\nb");
+}
+
+#[test]
+fn empty_cells_with_only_a_font_do_not_print() {
+    let mut s = Session::new();
+    s.new_workbook();
+    s.execute("cell.set", json!({"cell": "A1", "input": "x"})).unwrap();
+    s.execute("home.bold", json!({"range": "K4"})).unwrap();
+    let range = |s: &Session| {
+        let wb = &s.active().unwrap().wb;
+        print_range(wb, wb.active().unwrap()).unwrap().to_string()
+    };
+    assert_eq!(range(&s), "A1");
+    s.execute("home.formatCells", json!({"range": "K4", "style": {"borders": {"top": {"style": "Thin"}}}})).unwrap();
+    assert_eq!(range(&s), "A1:K4");
+}

@@ -401,12 +401,17 @@ fn apply_craft_sheet_part(
 
 fn read_sheet_notes_and_tables(cx: &mut Ctx<'_>, sp: &CraftSheetPart, rels: &[Rel], sheet: &mut Sheet) -> Result<(), IoError> {
     let tables = cx.pkg.craft_mut().tables(sp).map_err(craft_error)?;
-    for (_, t) in tables {
+    for (part, t) in tables {
         let mut model = parts::from_craft_table(cx, &t);
         // Slicers name a table and its column by their ids in the file.
-        let columns = t.columns.iter().zip(1u32..).map(|(c, n)| c.id.unwrap_or(n)).collect();
-        cx.slicers.tables.push((model.id, columns, model.name.clone()));
+        let columns: Vec<u32> = t.columns.iter().zip(1u32..).map(|(c, n)| c.id.unwrap_or(n)).collect();
+        cx.slicers.tables.push((model.id, columns.clone(), model.name.clone()));
         model.id = cx.next_object_id();
+        if t.table_type.as_deref() == Some("queryTable") {
+            let names = model.columns.iter().map(|c| c.name.clone());
+            let fields = t.columns.iter().map(|c| c.query_table_field_id);
+            cx.table_queries.push((model.id, part, names.zip(columns).zip(fields).map(|((n, id), f)| (n, id, f)).collect()));
+        }
         sheet.tables.push(model);
     }
     if let Some(comments) = cx.pkg.craft_mut().comments(sp).map_err(craft_error)? {
@@ -601,7 +606,7 @@ fn apply_craft_print(print: &craft_xlsx::Print, fit_to_page: bool, sheet: &mut S
             (&hf.first_header, &mut pr.first_header),
             (&hf.first_footer, &mut pr.first_footer),
         ] {
-            *slot = src.as_deref().unwrap_or("").chars().take(255).collect();
+            *slot = xml::decode_xstring(src.as_deref().unwrap_or("")).chars().take(255).collect();
         }
         pr.different_first = hf.different_first.unwrap_or(false);
         pr.different_odd_even = hf.different_odd_even.unwrap_or(false);
@@ -1153,6 +1158,7 @@ mod tests {
             cell_pictures: vec![],
             cf_ext_ids: vec![],
             sheet_exts: vec![],
+            table_queries: vec![],
             sheet_exts_dropped: vec![],
             known_function: None,
             python: Default::default(),

@@ -209,7 +209,13 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
             let n = out.tables;
             let name = table_name(&t.name, &mut used_names, out.table_id);
             let filter = table_filter(sheet, t);
-            let xml = table_xml(t, cols, &name, out.table_id, &filter, out);
+            let query = crate::passthrough::kept_query(wb, sheet, t, cols, out);
+            let xml = table_xml(t, cols, &name, out.table_id, &filter, query.as_ref(), out);
+            if let Some(q) = &query {
+                let mut trels = Rels::default();
+                trels.add(&q.rel.0, &q.rel.1);
+                out.part(&format!("xl/tables/_rels/table{n}.xml.rels"), None, trels.xml().into_bytes());
+            }
             out.part(&format!("xl/tables/table{n}.xml"), Some(CT_TABLE), xml.into_bytes());
             part.features.table_parts.push(rels.add("table", &format!("../tables/table{n}.xml")));
         }
@@ -221,20 +227,41 @@ pub fn write_sheet(wb: &Workbook, si: usize, selected: bool, out: &mut Out) -> (
     push_fragment_kids(&mut part.root, &ext_xml);
 
     let mut xml = String::from_utf8(part.to_xml(&rows)).unwrap_or_default();
+    if let Some(x) = kept.custom_properties() {
+        insert_before(&mut xml, AFTER_CUSTOM_PROPERTIES, &x);
+    }
     if !notes_frag.is_empty() {
-        let after_data = xml
-            .find("</sheetData>")
-            .map(|p| p + "</sheetData>".len())
-            .or_else(|| xml.find("<sheetData/>").map(|p| p + "<sheetData/>".len()))
-            .unwrap_or(0);
-        let pos = ["<webPublishItems", "<tableParts", "<extLst", "</worksheet>"]
-            .iter()
-            .filter_map(|tag| xml[after_data..].find(tag).map(|p| after_data + p))
-            .min()
-            .unwrap_or(xml.len());
-        xml.insert_str(pos, &notes_frag);
+        insert_before(&mut xml, &["<webPublishItems", "<tableParts", "<extLst", "</worksheet>"], &notes_frag);
     }
     (xml, rels)
+}
+
+/// The sheet elements that come after `<customProperties>`, in schema order.
+const AFTER_CUSTOM_PROPERTIES: &[&str] = &[
+    "<cellWatches",
+    "<ignoredErrors",
+    "<smartTags",
+    "<drawing",
+    "<legacyDrawing",
+    "<picture",
+    "<mc:AlternateContent",
+    "<oleObjects",
+    "<controls",
+    "<webPublishItems",
+    "<tableParts",
+    "<extLst",
+    "</worksheet>",
+];
+
+/// Puts `frag` into the sheet part `xml`, after its cells and before the first of `tags`.
+fn insert_before(xml: &mut String, tags: &[&str], frag: &str) {
+    let after_data = xml
+        .find("</sheetData>")
+        .map(|p| p + "</sheetData>".len())
+        .or_else(|| xml.find("<sheetData/>").map(|p| p + "<sheetData/>".len()))
+        .unwrap_or(0);
+    let pos = tags.iter().filter_map(|tag| xml[after_data..].find(tag).map(|p| after_data + p)).min().unwrap_or(xml.len());
+    xml.insert_str(pos, frag);
 }
 
 fn build_craft_cols(sheet: &Sheet, sid: &dyn Fn(gridcraft_model::StyleId) -> u32) -> Vec<CraftColumn> {
@@ -548,7 +575,7 @@ fn build_sheet_printing<'a>(sheet: &'a Sheet, print: &mut CraftPrint, rels: &mut
         ..Default::default()
     });
     if p.has_header_footer() || p.different_first || p.different_odd_even || !p.hf_scale_with_doc || !p.hf_align_with_margins {
-        let opt = |t: &String| (!t.is_empty()).then(|| t.clone());
+        let opt = |t: &String| (!t.is_empty()).then(|| encode_xstring(t));
         print.header_footer = Some(CraftHf {
             different_odd_even: p.different_odd_even.then_some(true),
             different_first: p.different_first.then_some(true),

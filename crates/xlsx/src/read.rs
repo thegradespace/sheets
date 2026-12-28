@@ -13,6 +13,9 @@ use crate::styles::{StylesIn, read_styles};
 use crate::xml::{self, El};
 use crate::{IoError, ReadReport};
 
+/// A table with a query behind it: its model id, its part, and each column's name, id and query field.
+pub(crate) type TableQuery = (u32, String, Vec<(String, u32, Option<u32>)>);
+
 /// State shared while reading one package.
 pub struct Ctx<'a> {
     pub pkg: Package<'a>,
@@ -66,6 +69,9 @@ pub struct Ctx<'a> {
     pub chart_parts: Vec<(u32, String)>,
     /// The current sheet's shapes: (model shape id, drawing part name), for their relationships.
     pub shape_parts: Vec<(u32, String)>,
+    /// The current sheet's tables filled by a data query: (model table id, table part name, columns
+    /// as [`gridcraft_model::PreservedQuery::columns`]).
+    pub table_queries: Vec<TableQuery>,
     /// Cell elements read so far, across every sheet (capped by `sheet_read::MAX_CELLS`).
     pub cells: u64,
 }
@@ -367,6 +373,7 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         python: Default::default(),
         chart_parts: vec![],
         shape_parts: vec![],
+        table_queries: vec![],
         cells: 0,
     };
     let root_rels = cx.pkg.rels("")?;
@@ -461,11 +468,13 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
             }
         };
         let mut external_pivots = vec![];
+        let mut pivot_parts = vec![];
         legacy_formulas.push((wb.sheets.len(), std::mem::take(&mut cx.legacy_formulas)));
         match crate::pivot::read_pivots(&mut cx, &mut pivot_caches, &rel.target, &name) {
             Ok(p) => {
                 sheet.pivots = p.tables;
                 external_pivots = p.external;
+                pivot_parts = p.parts;
             }
             Err(IoError::TooLarge(m)) => return Err(IoError::TooLarge(m)),
             Err(e) => cx.warn(format!("PivotTables on sheet \"{name}\" could not be read: {e}")),
@@ -473,6 +482,10 @@ pub fn read_xlsx<'a>(bytes: &'a [u8], opts: crate::ReadOptions<'a>) -> Result<(W
         sheet.preserved = kept.sheet(&mut cx, &rel.target, &name, &external_pivots, &read_controls);
         sheet.preserved = crate::extlist::keep_sheet(&mut cx, &name, sheet.preserved.take(), kept.keeps());
         sheet.file_id = se.attr_u32("sheetId").unwrap_or(0);
+        kept.pivots(&mut cx, &mut sheet, pivot_parts);
+        for (id, part, columns) in std::mem::take(&mut cx.table_queries) {
+            kept.query(&mut cx, &mut sheet, id, &part, columns);
+        }
         kept.charts(&mut cx, &mut sheet);
         kept.shapes(&mut cx, &mut sheet);
         sheet.visibility = match se.attr("state") {

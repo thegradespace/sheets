@@ -67,9 +67,9 @@ impl KeptOut {
     }
 }
 
-/// Rewrites the values of `dxfId` and `numFmtId` attributes through the maps (ids not in a map
-/// are kept). `None` when the XML is damaged.
-fn map_style_ids(data: &[u8], dxfs: &HashMap<u32, u32>, fmts: &HashMap<u32, u32>) -> Option<Vec<u8>> {
+/// `data` with attribute values changed by `new` (local name, value), which gives `None` for those
+/// to leave. `None` when the XML is damaged.
+pub(super) fn map_attrs(data: &[u8], new: impl Fn(&[u8], &str) -> Option<String>) -> Option<Vec<u8>> {
     let text = xml::to_utf8(data);
     let mut reader = Reader::from_reader(text.as_ref());
     let mut writer = Writer::new(Vec::with_capacity(data.len()));
@@ -79,17 +79,9 @@ fn map_style_ids(data: &[u8], dxfs: &HashMap<u32, u32>, fmts: &HashMap<u32, u32>
         let mut out = BytesStart::new(name);
         for a in e.attributes().with_checks(false) {
             let a = a.ok()?;
-            let k = a.key.local_name();
-            let table = match k.as_ref() {
-                b"dxfId" => Some(dxfs),
-                b"numFmtId" => Some(fmts),
-                _ => None,
-            };
-            let new = table.and_then(|t| std::str::from_utf8(&a.value).ok()?.trim().parse::<u32>().ok().and_then(|id| t.get(&id)));
-            match new {
-                Some(n) => out.push_attribute(Attribute { key: a.key, value: Cow::Owned(n.to_string().into_bytes()) }),
-                None => out.push_attribute(Attribute { key: a.key, value: Cow::Owned(a.value.to_vec()) }),
-            }
+            let changed = std::str::from_utf8(&a.value).ok().and_then(|v| new(a.key.local_name().as_ref(), v));
+            let value = changed.map_or_else(|| a.value.to_vec(), String::into_bytes);
+            out.push_attribute(Attribute { key: a.key, value: Cow::Owned(value) });
         }
         Some(out)
     };
@@ -103,6 +95,28 @@ fn map_style_ids(data: &[u8], dxfs: &HashMap<u32, u32>, fmts: &HashMap<u32, u32>
         buf.clear();
     }
     Some(writer.into_inner())
+}
+
+/// Rewrites the values of `dxfId` and `numFmtId` attributes through the maps (ids not in a map
+/// are kept). `None` when the XML is damaged.
+fn map_style_ids(data: &[u8], dxfs: &HashMap<u32, u32>, fmts: &HashMap<u32, u32>) -> Option<Vec<u8>> {
+    map_attrs(data, |name, v| {
+        let table = match name {
+            b"dxfId" => dxfs,
+            b"numFmtId" => fmts,
+            _ => return None,
+        };
+        table.get(&v.trim().parse().ok()?).map(u32::to_string)
+    })
+}
+
+/// Has the style ids in the written part `name` (bytes `data`, from the kept part `p`) renumbered
+/// once the styles part is written.
+pub(super) fn write_part_styles(out: &mut Out, name: &str, p: &PreservedPart, data: Arc<[u8]>) {
+    if !p.dxfs.is_empty() || !p.num_fmts.is_empty() {
+        let dxfs = p.dxfs.iter().map(|(old, s)| (*old, crate::styles::dxf_id(&mut out.dxfs, s))).collect();
+        out.kept.patches.list.push((name.to_string(), data, dxfs, p.num_fmts.clone()));
+    }
 }
 
 /// Kept parts whose style ids are renumbered once the styles part is written.
@@ -185,10 +199,7 @@ fn write_parts_named(out: &mut Out, parts: &[PreservedPart], mut names: NameMap)
             continue;
         }
         out.part(&new, Some(&p.content_type), p.data.to_vec());
-        if !p.dxfs.is_empty() || !p.num_fmts.is_empty() {
-            let dxfs = p.dxfs.iter().map(|(old, s)| (*old, crate::styles::dxf_id(&mut out.dxfs, s))).collect();
-            out.kept.patches.list.push((new.clone(), p.data.clone(), dxfs, p.num_fmts.clone()));
-        }
+        write_part_styles(out, &new, p, p.data.clone());
         if !p.rels.is_empty() {
             out.part(&rels_part_name(&new), None, part_rels_xml(&p.rels, &names).into_bytes());
         }

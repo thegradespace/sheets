@@ -1850,3 +1850,108 @@ fn damaged_or_oversized_kept_charts_fall_back_to_the_model() {
         check(&wb, what);
     }
 }
+
+// ---------------------------------------------------------------- queries behind tables, sheet properties, labels
+
+const TABLE_QUERY: &str = r#"<?xml version="1.0"?><queryTable xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="ExternalData_1" connectionId="1"><queryTableRefresh nextId="4"><queryTableFields count="2"><queryTableField id="1" name="Code" tableColumnId="4"/><queryTableField id="2" name="Cost" tableColumnId="6"/></queryTableFields></queryTableRefresh></queryTable>"#;
+const LABELS: &str = r#"<?xml version="1.0"?><clbl:labelList xmlns:clbl="http://schemas.microsoft.com/office/2020/mipLabelMetadata"><clbl:label id="{F}" enabled="1" method="Standard" siteId="{S}"/></clbl:labelList>"#;
+
+/// A sheet with a table filled by a query, an add-in's custom property and a picture-free drawing
+/// slot after it, in a workbook with a sensitivity label.
+fn query_package() -> Vec<u8> {
+    let ct = CONTENT_TYPES.replace(
+        "</Types>",
+        r#"<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/><Override PartName="/xl/customProperty1.bin" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.customProperty"/><Override PartName="/docMetadata/LabelInfo.xml" ContentType="application/vnd.ms-office.classificationlabels+xml"/></Types>"#,
+    );
+    // Only the parts this package has.
+    let mut types = String::new();
+    for piece in ct.split_inclusive("/>") {
+        let gone = ["sheet2.xml", "oleObject1", "itemProps1", "externalLink1", "ctrlProp1", "custom.xml", "comments1"];
+        if !(piece.starts_with("<Override") && gone.iter().any(|g| piece.contains(g))) {
+            types.push_str(piece);
+        }
+    }
+    let wb = format!(
+        r#"<?xml version="1.0"?><workbook xmlns="{NS_MAIN}" xmlns:r="{NS_R}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+    );
+    let cell = |r: &str, t: &str| format!(r#"<c r="{r}" t="inlineStr"><is><t>{t}</t></is></c>"#);
+    let sheet = format!(
+        r#"<?xml version="1.0"?><worksheet xmlns="{NS_MAIN}" xmlns:r="{NS_R}"><sheetData><row r="1">{}{}</row><row r="2">{}<c r="B2"><v>5</v></c></row></sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><customProperties><customPr name="NODE" r:id="rId2"/></customProperties><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>"#,
+        cell("A1", "Code"),
+        cell("B1", "Cost"),
+        cell("A2", "x")
+    );
+    let table = format!(
+        r#"<?xml version="1.0"?><table xmlns="{NS_MAIN}" id="1" name="T" displayName="T" ref="A1:B2" tableType="queryTable" totalsRowShown="0"><autoFilter ref="A1:B2"/><tableColumns count="2"><tableColumn id="4" uniqueName="4" name="Code" queryTableFieldId="1"/><tableColumn id="6" uniqueName="6" name="Cost" queryTableFieldId="2"/></tableColumns></table>"#
+    );
+    let root = rels(&[
+        ("rId1", "officeDocument", "xl/workbook.xml"),
+        ("rId2", "http://schemas.microsoft.com/office/2020/02/relationships/classificationlabels", "docMetadata/LabelInfo.xml"),
+    ]);
+    let wb_rels = rels(&[("rId1", "worksheet", "worksheets/sheet1.xml"), ("rId2", "connections", "connections.xml")]);
+    let sheet_rels = rels(&[("rId1", "table", "../tables/table1.xml"), ("rId2", "customProperty", "../customProperty1.bin")]);
+    let table_rels = rels(&[("rId1", "queryTable", "../queryTables/queryTable1.xml")]);
+    make_zip(&[
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", root.as_bytes()),
+        ("docMetadata/LabelInfo.xml", LABELS.as_bytes()),
+        ("xl/workbook.xml", wb.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", wb_rels.as_bytes()),
+        ("xl/connections.xml", CONNECTIONS.as_bytes()),
+        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+        ("xl/customProperty1.bin", b"node\0"),
+        ("xl/tables/table1.xml", table.as_bytes()),
+        ("xl/tables/_rels/table1.xml.rels", table_rels.as_bytes()),
+        ("xl/queryTables/queryTable1.xml", TABLE_QUERY.as_bytes()),
+    ])
+}
+
+#[test]
+fn a_table_keeps_its_query_and_a_sheet_its_custom_properties() {
+    let (wb, rep) = read_xlsx(&query_package()).unwrap();
+    assert!(!rep.warnings.iter().any(|w| w.contains("dropped")), "{:?}", rep.warnings);
+    let bytes = write_xlsx(&wb).unwrap();
+    let u = Unpacked::new(&bytes);
+    u.assert_valid();
+    let table = u.text("xl/tables/table1.xml");
+    assert!(table.contains("tableType=\"queryTable\"") && table.contains("queryTableFieldId=\"2\""), "{table}");
+    let (_, _, query, _) = u.rels("xl/tables/table1.xml").into_iter().find(|r| r.1.ends_with("/queryTable")).expect("the table's query");
+    // The fields name the columns by the ids they are written with.
+    let query = u.text(&query);
+    assert!(query.contains(r#"name="Code" tableColumnId="1""#) && query.contains(r#"name="Cost" tableColumnId="2""#), "{query}");
+    let sheet = sheet_part(&u, "Data");
+    let sx = u.text(&sheet);
+    let (_, prop) = u.target(&sheet, &attr_of(&sx, "customPr", "r:id"));
+    assert_eq!(u.parts.get(&prop).unwrap(), b"node\0");
+    let at = |t: &str| sx.find(t).unwrap_or_else(|| panic!("no {t} in {sx}"));
+    assert!(at("<pageMargins") < at("<customProperties") && at("<customProperties") < at("<tableParts"));
+    assert!(u.rels("").iter().any(|r| r.1.ends_with("/classificationlabels") && u.text(&r.2) == LABELS));
+    // And again from what was written.
+    let (wb2, _) = read_xlsx(&bytes).unwrap();
+    assert!(Unpacked::new(&write_xlsx(&wb2).unwrap()).text("xl/tables/table1.xml").contains("queryTable"));
+}
+
+#[test]
+fn a_query_goes_when_its_columns_no_longer_match() {
+    let changed = |edit: &dyn Fn(&mut gridcraft_model::Workbook)| {
+        let (mut wb, _) = read_xlsx(&query_package()).unwrap();
+        edit(&mut wb);
+        let u = Unpacked::new(&write_xlsx(&wb).unwrap());
+        u.assert_valid();
+        u.text("xl/tables/table1.xml").contains("queryTable")
+    };
+    let text = |s: &str| gridcraft_model::Cell::value(gridcraft_core::Value::text(s));
+    let at = |s: &str| gridcraft_core::CellRef::parse(s).unwrap();
+    assert!(changed(&|_| {}));
+    let retype = |wb: &mut gridcraft_model::Workbook, a: &str, b: &str| {
+        let s = wb.sheet_mut(0).unwrap();
+        s.cells.set(at("A1"), text(a));
+        s.cells.set(at("B1"), text(b));
+        s.tables[0].columns[0].name = a.into();
+        s.tables[0].columns[1].name = b.into();
+    };
+    assert!(changed(&|wb| retype(wb, "Code", "Price")), "a retyped heading keeps the link");
+    assert!(!changed(&|wb| retype(wb, "Cost", "Code")), "columns in another order don't");
+    assert!(!changed(&|wb| wb.preserved = None), "nor does a workbook without its connections");
+}

@@ -158,7 +158,15 @@ pub(super) fn table_filter(sheet: &Sheet, t: &Table) -> Vec<(u32, FilterCriterio
     criteria
 }
 
-pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, filter: &[(u32, FilterCriterion)], out: &mut Out) -> String {
+pub(super) fn table_xml(
+    t: &Table,
+    cols: &[String],
+    name: &str,
+    id: u32,
+    filter: &[(u32, FilterCriterion)],
+    query: Option<&crate::passthrough::QueryOut>,
+    out: &mut Out,
+) -> String {
     let mut s =
         format!("{XML_DECL}<table xmlns=\"{NS_MAIN}\" id=\"{id}\" name=\"{0}\" displayName=\"{0}\" ref=\"{1}\"", esc_attr(name), t.range.a1());
     if !t.header_row {
@@ -169,7 +177,7 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, filter:
     } else {
         s.push_str(" totalsRowShown=\"0\"");
     }
-    if let Some(ty) = &t.table_type {
+    if let Some(ty) = t.table_type.as_deref().or(query.map(|_| "queryTable")) {
         let _ = write!(s, " tableType=\"{}\"", esc_attr(ty));
     }
     if let Some(c) = t.connection_id {
@@ -189,6 +197,9 @@ pub(super) fn table_xml(t: &Table, cols: &[String], name: &str, id: u32, filter:
             let _ = write!(s, " uniqueName=\"{}\"", esc_attr(u));
         }
         let _ = write!(s, " name=\"{}\"", esc_attr(&encode_xstring(name)));
+        if let Some(f) = query.and_then(|q| q.fields.get(i).copied().flatten()) {
+            let _ = write!(s, " queryTableFieldId=\"{f}\"");
+        }
         let totals = col.map(|c| c.totals).unwrap_or_default();
         // A hidden Total Row keeps each column's calculation, as Excel's files do: turning the row
         // back on restores it (#4296). The reader takes them whether the row is shown or not.

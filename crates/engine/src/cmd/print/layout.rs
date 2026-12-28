@@ -112,12 +112,27 @@ fn split_areas(r: &str) -> Vec<&str> {
 }
 
 /// The range a sheet prints: its print area, else the used range grown to cover drawing
-/// objects. `None` when there is nothing to print.
-pub fn print_range(sh: &Sheet) -> Option<RangeRef> {
+/// objects. `None` when there is nothing to print. Cells that are empty and show no fill or border
+/// don't count, as in Excel: a number format far to the right would print blank pages.
+pub fn print_range(wb: &Workbook, sh: &Sheet) -> Option<RangeRef> {
     if let Some(a) = sh.print.print_area {
         return Some(trim_full(sh, a));
     }
-    let mut r = sh.used_range();
+    let mut looks = std::collections::HashMap::new();
+    let mut shows = |cell: &gridcraft_model::Cell| {
+        cell.has_content()
+            || *looks.entry(cell.style).or_insert_with(|| {
+                let style = wb.styles.get(cell.style);
+                style.fill != Default::default() || style.borders != Default::default()
+            })
+    };
+    let mut r: Option<RangeRef> = None;
+    for (c, _) in sh.cells.iter().filter(|(_, cell)| shows(cell)) {
+        r = Some(r.map_or(RangeRef::cell(c), |r| if r.contains(c) { r } else { r.union(&RangeRef::cell(c)) }));
+    }
+    for spill in sh.spill_ranges.values() {
+        r = Some(r.map_or(*spill, |r| r.union(spill)));
+    }
     let mut grow = |a: &Anchor| {
         let x = sh.col_left(a.cell.col) + a.dx as f64;
         let y = sh.row_top(a.cell.row) + a.dy as f64;
@@ -211,7 +226,7 @@ pub fn layout_sheet(wb: &Workbook, si: usize, opts: &PrintOptions, range_overrid
     }
     let area = match range_override {
         Some(r) => trim_full(sh, r),
-        None => print_range(sh).unwrap_or(RangeRef::cell(CellRef::new(0, 0))),
+        None => print_range(wb, sh).unwrap_or(RangeRef::cell(CellRef::new(0, 0))),
     };
     // A print area from a file or JSON can name coordinates past the grid; pagination walks every
     // line of the area (zero-height rows never fill a band), so it is held to the grid first.
@@ -345,7 +360,7 @@ pub fn layouts(wb: &Workbook, opts: &PrintOptions) -> Vec<SheetLayout> {
         }
         let areas: Vec<Option<RangeRef>> =
             if si == wb.active_sheet() && !opts.ranges.is_empty() { opts.ranges.iter().copied().map(Some).collect() } else { vec![None] };
-        if opts.all_sheets && areas == [None] && wb.sheet(si).is_some_and(|s| print_range(s).is_none()) {
+        if opts.all_sheets && areas == [None] && wb.sheet(si).is_some_and(|s| print_range(wb, s).is_none()) {
             continue;
         }
         for ovr in areas {

@@ -2,7 +2,7 @@ use super::*;
 
 /// A part's relationships with full type URIs. `Ok(vec![])` when it has none; an error when the
 /// rels part is damaged or too large (its part then can't be kept faithfully).
-fn raw_rels(cx: &mut Ctx<'_>, part: &str) -> Result<Vec<PreservedRel>, String> {
+pub(super) fn raw_rels(cx: &mut Ctx<'_>, part: &str) -> Result<Vec<PreservedRel>, String> {
     let name = rels_part_name(part);
     let bytes = match cx.pkg.read_limited(&name, MAX_META) {
         Ok(Some(b)) => b,
@@ -56,6 +56,9 @@ pub struct KeptReader {
     /// Cache definition parts of the PivotTables kept with their sheets (source in another
     /// workbook, a data connection or the Data Model), kept with the workbook.
     pivot_caches: Vec<(String, KeptSource)>,
+    /// The parts of the caches of modelled PivotTables, by the definition part's name; `None` when
+    /// they can't be kept.
+    pub(super) modelled_caches: HashMap<String, Option<Vec<PreservedPart>>>,
 }
 
 impl KeptReader {
@@ -73,6 +76,7 @@ impl KeptReader {
             budget: kept_total(),
             parts_left: MAX_KEPT_PARTS,
             pivot_caches: vec![],
+            modelled_caches: HashMap::new(),
         };
         if let Ok(root) = raw_rels(cx, "")
             && root.iter().any(|r| r.rel_type.starts_with("http://purl.oclc.org/"))
@@ -110,7 +114,13 @@ impl KeptReader {
 
     /// The parts reachable from `root` that aren't in `seen` yet. Fails (and keeps nothing) when the
     /// graph reaches rewritten content, a missing or damaged part, or a size limit.
-    fn closure(&mut self, cx: &mut Ctx<'_>, root: &PreservedRel, seen: &HashSet<String>, through: &[&str]) -> Result<Vec<PreservedPart>, String> {
+    pub(super) fn closure(
+        &mut self,
+        cx: &mut Ctx<'_>,
+        root: &PreservedRel,
+        seen: &HashSet<String>,
+        through: &[&str],
+    ) -> Result<Vec<PreservedPart>, String> {
         if root.external {
             return Ok(vec![]);
         }
@@ -570,9 +580,10 @@ impl KeptReader {
             .into_iter()
             .filter_map(|(slot, x)| if slot == "controls" { without_controls(&x, read_controls).map(|x| (slot, x)) } else { Some((slot, x)) })
             .collect();
+        let lone = |slot: &str| slot == "picture" || slot == CUSTOM_PROPERTIES;
         // Controls and OLE objects are drawn from shapes in the legacy VML drawing. Controls only
         // the drawing lists need it too, whether or not a `<controls>` element is left.
-        if frags.iter().any(|(slot, _)| slot != "picture") || controls.vml_only_unmodelled {
+        if frags.iter().any(|(slot, _)| !lone(slot)) || controls.vml_only_unmodelled {
             match self.vml(cx, rels, scan.legacy_drawing.as_deref(), seen, read_controls) {
                 Ok((vml, parts)) => {
                     p.parts.extend(parts);
@@ -580,7 +591,7 @@ impl KeptReader {
                 }
                 Err(why) => {
                     cx.warn(format!("sheet \"{name}\": controls and embedded objects were dropped: {why}"));
-                    frags.retain(|(slot, _)| slot == "picture");
+                    frags.retain(|(slot, _)| lone(slot));
                 }
             }
         }
@@ -746,7 +757,7 @@ fn scan_sheet(bytes: &[u8]) -> Option<SheetScan> {
                 }
                 reader.read_to_end(e.name()).ok()?;
                 let end = usize::try_from(reader.buffer_position()).ok()?;
-                let wanted = matches!(local.as_slice(), b"picture" | b"oleObjects" | b"controls" | b"AlternateContent");
+                let wanted = matches!(local.as_slice(), b"picture" | b"oleObjects" | b"controls" | b"customProperties" | b"AlternateContent");
                 if wanted && end.saturating_sub(start) <= MAX_FRAGMENT {
                     let frag = text.get(start..end)?;
                     push_fragment(&mut out, frag, &local, &decls);
@@ -795,7 +806,7 @@ fn push_fragment(out: &mut SheetScan, frag: &str, local: &[u8], decls: &[(String
     } else {
         String::from_utf8_lossy(local).into_owned()
     };
-    if SHEET_SLOTS.contains(&slot.as_str()) && !out.fragments.iter().any(|(s, _)| *s == slot) {
+    if (SHEET_SLOTS.contains(&slot.as_str()) || slot == CUSTOM_PROPERTIES) && !out.fragments.iter().any(|(s, _)| *s == slot) {
         out.fragments.push((slot, frag));
     }
 }

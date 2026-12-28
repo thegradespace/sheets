@@ -2,7 +2,7 @@
 //!
 //! On read, the raw bytes of unmodelled parts are kept with their content type and their
 //! relationship graph, per owner: the package root (custom document properties, ribbon
-//! customisation, add-in task panes), the workbook (custom XML, links to external workbooks with
+//! customisation, add-in task panes, sensitivity labels), the workbook (custom XML, links to external workbooks with
 //! their `<externalReferences>`, data connections, XML maps) and each sheet (query tables, cells
 //! mapped to XML elements, form controls other than the buttons, scroll bars and spin buttons
 //! `controls.rs` models, ActiveX controls, OLE objects, the sheet background and printer settings, with the sheet's `<picture>`, `<oleObjects>` and `<controls>` XML, the `r:id`
@@ -43,7 +43,8 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use gridcraft_model::{
-    Anchor, Chart, Preserved, PreservedChart, PreservedPart, PreservedRel, PreservedSheet, PreservedXml, Sheet, Visibility, Workbook,
+    Anchor, Chart, Preserved, PreservedChart, PreservedPart, PreservedPivot, PreservedQuery, PreservedRel, PreservedSheet, PreservedXml, Sheet,
+    Visibility, Workbook,
 };
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
@@ -58,10 +59,14 @@ use crate::write::{NS_REL, Out, Rels, XML_DECL};
 use crate::xml::{self, esc_attr};
 
 mod chart_edit;
+mod pivots;
+mod queries;
 mod read;
 mod rebase;
 mod write;
 
+pub use pivots::{KeptPivots, kept_pivot};
+pub use queries::{QueryOut, kept_query};
 pub use read::KeptReader;
 pub use rebase::{SheetKept, rebase_links};
 #[cfg(test)]
@@ -109,17 +114,19 @@ const NS_REL_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relations
 const CT_VML: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 
 /// Relationship kinds (last segment of the type) kept from the package root.
-const PACKAGE_ROOTS: &[&str] = &["custom-properties", "extensibility", "webextensiontaskpanes"];
+const PACKAGE_ROOTS: &[&str] = &["custom-properties", "extensibility", "webextensiontaskpanes", "classificationlabels"];
 /// Relationship kinds kept from the workbook without a workbook element.
 const WORKBOOK_ROOTS: &[&str] = &["customXml", "connections", "xmlMaps"];
 /// Relationship kinds kept from a sheet without a sheet element.
 const SHEET_ROOTS: &[&str] = &["queryTable", "tableSingleCells"];
 /// Sheet relationship kinds that mean the sheet XML may hold elements worth keeping.
-const SHEET_ELEMENT_KINDS: &[&str] = &["oleObject", "ctrlProp", "control", "image", "package", "printerSettings"];
+const SHEET_ELEMENT_KINDS: &[&str] = &["oleObject", "ctrlProp", "control", "image", "package", "printerSettings", "customProperty"];
 /// Attributes of `<fileVersion>` (CT_FileVersion).
 const FILE_VERSION_ATTRS: &[&str] = &["appName", "lastEdited", "lowestEdited", "rupBuild", "codeName"];
 /// Kept sheet elements, in schema order (all after `<legacyDrawing>`, before `<tableParts>`).
 const SHEET_SLOTS: &[&str] = &["legacyDrawingHF", "picture", "oleObjects", "controls"];
+/// A kept sheet element that comes earlier, before the `<drawing>`: an add-in's own notes on the sheet.
+const CUSTOM_PROPERTIES: &str = "customProperties";
 /// Rewritten kinds a kept PivotTable (source in another workbook) reaches: the table, from the
 /// sheet, and its cache, which the workbook keeps (several tables can share one cache).
 const PIVOT_TABLE_GRAPH: &[&str] = &["pivotTable", "pivotCacheDefinition"];
@@ -189,6 +196,8 @@ const GROUP_GRAPH: &[&str] = &["chart", "chartex", "chartstyle", "chartcolorstyl
 const OWN_DIRS: &[&str] = &[
     "customxml/",
     "docprops/custom.xml",
+    "docmetadata/",
+    "xl/customproperty",
     "customui/",
     "xl/externallinks/",
     "xl/connections.xml",

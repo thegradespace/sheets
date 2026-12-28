@@ -71,6 +71,17 @@ pub struct ExternalPivot {
 pub struct SheetPivots {
     pub tables: Vec<PivotTable>,
     pub external: Vec<ExternalPivot>,
+    /// The parts [`Self::tables`] were read from.
+    pub parts: Vec<PivotPart>,
+}
+
+/// The parts a modelled PivotTable was read from.
+#[derive(Debug)]
+pub struct PivotPart {
+    /// The model PivotTable's id.
+    pub id: u32,
+    pub table: String,
+    pub cache: String,
 }
 
 /// Workbook-level pivot cache lookup, filled from `<pivotCaches>`; caches are parsed once.
@@ -276,6 +287,7 @@ pub fn read_pivots(cx: &mut Ctx<'_>, caches: &mut CachesIn, sheet_part: &str, sh
         }
         if let Some(pt) = read_table(cx, &x, &cache, caches.next_id) {
             caches.next_id = caches.next_id.saturating_add(1);
+            out.parts.push(PivotPart { id: pt.id, table: rel.target.clone(), cache: cache_part });
             out.tables.push(pt);
         }
     }

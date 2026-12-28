@@ -109,6 +109,8 @@ pub struct PivotWriter {
     /// `<pivotCache>` entries of the kept caches.
     kept_entries: String,
     next_id: u32,
+    /// Caches written from the file's own parts.
+    kept: KeptPivots,
 }
 
 struct Pending {
@@ -140,6 +142,11 @@ impl PivotWriter {
     pub fn add_sheet(&mut self, wb: &Workbook, si: usize, out: &mut Out, rels: &mut Rels) {
         let Some(sheet) = wb.sheet(si) else { return };
         for (idx, pt) in sheet.pivots.iter().enumerate() {
+            if let Some(k) = kept_pivot(sheet, pt)
+                && self.add_kept(wb, si, k, out, rels).is_some()
+            {
+                continue;
+            }
             let Some(cache) = build_cache(wb, pt, si) else { continue };
             let n = self.caches.len() as u32 + 1;
             let cache_id = self.next_cache_id();
@@ -154,9 +161,7 @@ impl PivotWriter {
             } else {
                 None
             };
-            // A refresh on open would recompute a Distinct Count field as Count (the file format has
-            // no distinct count), so such a PivotTable opens showing the values on the sheet.
-            let refresh_on_load = !pt.values.iter().any(|v| v.func == PivotFunc::DistinctCount);
+            let refresh_on_load = refreshes(pt);
             let xml = cache_xml(&cache, rec_rid.as_deref(), wb.date_system, refresh_on_load);
             out.part(&cache_part, Some(CT_PIVOT_CACHE_DEF), xml.into_bytes());
             self.caches.push((cache_id, format!("pivotCache/pivotCacheDefinition{n}.xml")));
@@ -168,6 +173,32 @@ impl PivotWriter {
             out.part(&format!("xl/pivotTables/_rels/pivotTable{t}.xml.rels"), None, tr.xml().into_bytes());
             self.pending.push(Pending { part: format!("xl/pivotTables/pivotTable{t}.xml"), sheet: si, idx, cache_id, cache });
         }
+    }
+
+    /// Writes a PivotTable nothing has changed since it was read from its original parts.
+    fn add_kept(&mut self, wb: &Workbook, si: usize, k: &PreservedPivot, out: &mut Out, rels: &mut Rels) -> Option<()> {
+        let (cache_id, cache_part) = match self.kept.cache(k) {
+            Some(c) => c,
+            None => {
+                let n = self.caches.len() as u32 + 1;
+                let file = format!("pivotCache/pivotCacheDefinition{n}.xml");
+                let part = format!("xl/{file}");
+                let id = self.next_cache_id();
+                // A source that is gone can't be read again: the report stays as it was.
+                let refresh = refreshes(&k.pivot) && resolve_source(wb, &k.pivot.source, si, 0).is_some();
+                self.kept.write_cache(k, id, &part, &format!("xl/pivotCache/pivotCacheRecords{n}.xml"), refresh, out)?;
+                self.caches.push((id, file));
+                (id, part)
+            }
+        };
+        let t = self.tables + 1;
+        self.kept.write_table(k, cache_id, &format!("xl/pivotTables/pivotTable{t}.xml"), out)?;
+        self.tables = t;
+        rels.add("pivotTable", &format!("../pivotTables/pivotTable{t}.xml"));
+        let mut tr = Rels::default();
+        tr.add("pivotCacheDefinition", &format!("/{cache_part}"));
+        out.part(&format!("xl/pivotTables/_rels/pivotTable{t}.xml.rels"), None, tr.xml().into_bytes());
+        Some(())
     }
 
     /// Adds the workbook relationships to the caches; returns the `<pivotCaches>` element (empty
@@ -210,6 +241,13 @@ impl PivotWriter {
             out.part(&p.part, Some(CT_PIVOT_TABLE), xml.into_bytes());
         }
     }
+}
+
+/// Whether Excel should work the PivotTable out again on open. That would recompute a Distinct
+/// Count field as Count (the file format has no distinct count), so a PivotTable with one opens
+/// showing the values on the sheet.
+fn refreshes(pt: &PivotTable) -> bool {
+    !pt.values.iter().any(|v| v.func == PivotFunc::DistinctCount)
 }
 
 /// Resolves a pivot source to (sheet, range including the header row, worksheetSource XML).

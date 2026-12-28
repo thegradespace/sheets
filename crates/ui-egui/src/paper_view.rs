@@ -284,19 +284,34 @@ pub(crate) fn paint_headers_footers(app: &SheetApp, ui: &egui::Ui, p: &Painter, 
                 if sec.text.trim().is_empty() {
                     continue;
                 }
-                let font = hf_font(geo, &pg, sec.size, sec.bold);
                 let r = rects[k];
-                let (anchor, x) = match k {
-                    0 => (Align2::LEFT_TOP, r.left()),
-                    1 => (Align2::CENTER_TOP, r.center().x),
-                    _ => (Align2::RIGHT_TOP, r.right()),
-                };
-                let lines: Vec<&str> = sec.text.split('\n').take(20).collect();
-                let line_h = font.size * 1.2;
-                let block = line_h * lines.len() as f32;
-                let top = if footer { screen(geo, 0.0, py + h - fm).y - block } else { screen(geo, 0.0, py + hm).y };
-                for (li, line) in lines.iter().enumerate() {
-                    p.text(pos2(x, top + li as f32 * line_h), anchor, *line, font.clone(), Color32::BLACK);
+                let lines: Vec<_> = sec
+                    .lines()
+                    .into_iter()
+                    .map(|(runs, size)| {
+                        let mut job = egui::text::LayoutJob::default();
+                        for run in &runs {
+                            let color = run.color.map_or(Color32::BLACK, |[r, g, b]| Color32::from_rgb(r, g, b));
+                            let format = egui::TextFormat {
+                                italics: run.italic,
+                                valign: egui::Align::BOTTOM,
+                                ..egui::TextFormat::simple(hf_font(geo, &pg, Some(run.points()), run.bold), color)
+                            };
+                            job.append(&run.text, 0.0, format);
+                        }
+                        (p.layout_job(job), hf_font(geo, &pg, Some(size), false).size * 1.2)
+                    })
+                    .collect();
+                let block: f32 = lines.iter().map(|(_, h)| h).sum();
+                let mut top = if footer { screen(geo, 0.0, py + h - fm).y - block } else { screen(geo, 0.0, py + hm).y };
+                for (line, height) in lines {
+                    let x = match k {
+                        0 => r.left(),
+                        1 => r.center().x - line.size().x / 2.0,
+                        _ => r.right() - line.size().x,
+                    };
+                    p.galley(pos2(x, top), line, Color32::BLACK);
+                    top += height;
                 }
             }
         }

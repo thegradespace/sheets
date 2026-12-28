@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::features::Chart;
+use crate::features::{Chart, PivotTable};
 use crate::sheet::Visibility;
 use crate::style::Style;
 
@@ -85,6 +85,30 @@ pub struct PreservedChart {
     pub parts: Vec<PreservedPart>,
 }
 
+/// A PivotTable kept as it was in the source file, so that what the model doesn't hold (formats of
+/// its parts, items no longer in the data, custom subtotals…) survives a save. It is written in
+/// place of GridCraft's own PivotTable only while the model's still equals [`Self::pivot`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreservedPivot {
+    /// The PivotTable as GridCraft read it.
+    pub pivot: PivotTable,
+    /// The PivotTable part.
+    pub table: PreservedPart,
+    /// The cache definition part, first, and its records. PivotTables on one cache each list it.
+    pub cache: Vec<PreservedPart>,
+}
+
+/// A table's link to the data query that fills it (`tableType="queryTable"`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreservedQuery {
+    /// The id of the model table.
+    pub table: u32,
+    /// The query table part.
+    pub part: PreservedPart,
+    /// The table's columns: name, id in the source file and `queryTableFieldId`.
+    pub columns: Vec<(String, u32, Option<u32>)>,
+}
+
 /// Unmodelled content kept for one owner (the workbook, which also holds package-root content,
 /// or one sheet).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -104,6 +128,10 @@ pub struct Preserved {
     pub sheets: Vec<PreservedSheet>,
     /// The original parts of the sheet's embedded charts (sheet owner only).
     pub charts: Vec<PreservedChart>,
+    /// The original parts of the sheet's PivotTables (sheet owner only).
+    pub pivots: Vec<PreservedPivot>,
+    /// The queries behind the sheet's tables (sheet owner only).
+    pub queries: Vec<PreservedQuery>,
 }
 
 impl Preserved {
@@ -115,6 +143,8 @@ impl Preserved {
             && self.vml.is_none()
             && self.sheets.is_empty()
             && self.charts.is_empty()
+            && self.pivots.is_empty()
+            && self.queries.is_empty()
     }
     /// Total bytes held.
     pub fn byte_len(&self) -> usize {
@@ -122,6 +152,8 @@ impl Preserved {
             .iter()
             .chain(self.vml.iter())
             .chain(self.charts.iter().flat_map(|c| c.parts.iter()))
+            .chain(self.pivots.iter().flat_map(|p| p.cache.iter().chain([&p.table])))
+            .chain(self.queries.iter().map(|q| &q.part))
             .fold(0usize, |n, p| n.saturating_add(p.data.len()))
     }
 }
