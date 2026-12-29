@@ -32,13 +32,22 @@ pub const PANE: &str = "assistant";
 pub struct AssistantPrefs {
     /// Which service answers.
     pub provider: Provider,
-    /// Show what will be sent, and wait for Send, before every request.
-    pub ask_first: bool,
+    /// Show what will be sent, and wait for Send, before every request and not only the first.
+    pub ask_every_time: bool,
+    /// The services the person has said yes to, by [`slot`]: each is asked about once.
+    pub agreed: [bool; 2],
 }
 
 impl Default for AssistantPrefs {
     fn default() -> Self {
-        Self { provider: Provider::Claude, ask_first: true }
+        Self { provider: Provider::Claude, ask_every_time: false, agreed: [false; 2] }
+    }
+}
+
+impl AssistantPrefs {
+    /// Whether a request to the chosen service waits for Send.
+    fn asks(&self) -> bool {
+        self.ask_every_time || !self.agreed[slot(self.provider)]
     }
 }
 
@@ -382,14 +391,33 @@ fn plan(app: &mut SheetApp, task: Task, ctx: Option<&egui::Context>) {
         app.assistant.show_key = true;
         return;
     }
-    if app.ui.assistant.ask_first {
+    if app.ui.assistant.asks() {
         app.assistant.waiting = Some(task);
     } else {
         send(app, task, ctx);
     }
 }
 
-/// Send: reads the key and asks on a background thread.
+/// Send, on the question before a request. That service is not asked about again.
+pub fn confirm(app: &mut SheetApp, ctx: Option<&egui::Context>) {
+    if let Some(task) = app.assistant.waiting.take() {
+        app.ui.assistant.agreed[slot(app.ui.assistant.provider)] = true;
+        send(app, task, ctx);
+    }
+}
+
+/// Whether Enter was pressed in `field` to send it. Its line-break key is [`NEW_LINE`].
+fn sends(ui: &Ui, field: &egui::Response) -> bool {
+    field.has_focus()
+        && ui.input(|i| {
+            i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if !modifiers.shift))
+        })
+}
+
+/// Starts a new line in the boxes where Enter sends.
+const NEW_LINE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+
+/// Reads the key and asks on a background thread.
 pub fn send(app: &mut SheetApp, task: Task, ctx: Option<&egui::Context>) {
     let provider = app.ui.assistant.provider;
     let pane = &mut app.assistant;
@@ -515,11 +543,12 @@ pub fn show(app: &mut SheetApp, ui: &mut Ui) {
         ui.label(RichText::new(lang.tr("Ask about it")).font(theme::ui_font(12.5)).color(t.text_dim));
         let field = ui.add(
             egui::TextEdit::multiline(&mut app.assistant.question)
+                .return_key(NEW_LINE)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY)
                 .hint_text(lang.tr("Why does it use this range?")),
         );
-        let enter = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+        let enter = sends(ui, &field);
         let typed = !app.assistant.question.trim().is_empty();
         if ui.add_enabled(!busy && typed, egui::Button::new(lang.tr("Ask"))).clicked() || (enter && typed && !busy) {
             ask(app, Some(ui.ctx()));
@@ -542,14 +571,19 @@ fn feedback(app: &mut SheetApp, ui: &mut Ui, t: &Tokens, provider: Provider) {
             ui.label(RichText::new(sending(&task, provider)).font(theme::ui_font(13.0)).color(t.text));
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(RichText::new(lang.tr("Send")).color(t.on_accent)).fill(t.accent)).clicked() {
-                    send(app, task.clone(), Some(ui.ctx()));
+                    confirm(app, Some(ui.ctx()));
                 }
                 if ui.button(lang.tr("Cancel")).clicked() {
                     app.assistant.waiting = None;
                     app.assistant.doing.work = None;
                 }
             });
-            ui.label(RichText::new(lang.tr("You can stop asking first under Key below.")).font(theme::ui_font(12.0)).color(t.text_dim));
+            let after = if app.ui.assistant.ask_every_time {
+                "You can stop asking every time under Key and sending below."
+            } else {
+                "You are asked this once for each service. After that, requests go straight away."
+            };
+            ui.label(RichText::new(lang.tr(after)).font(theme::ui_font(12.0)).color(t.text_dim));
         });
     }
     if busy {
@@ -651,11 +685,12 @@ fn key_section(app: &mut SheetApp, ui: &mut Ui, t: &Tokens) {
                 Err(error) => error,
             });
             app.assistant.endings[slot(provider)] = None;
+            app.ui.assistant.agreed[slot(provider)] = false;
         }
     });
-    let mut ask_first = app.ui.assistant.ask_first;
-    if ui.checkbox(&mut ask_first, lang.tr("Ask before anything is sent")).changed() {
-        app.ui.assistant.ask_first = ask_first;
+    let mut every_time = app.ui.assistant.ask_every_time;
+    if ui.checkbox(&mut every_time, lang.tr("Ask every time before anything is sent")).changed() {
+        app.ui.assistant.ask_every_time = every_time;
     }
     ui.label(
         RichText::new(lang.tr("Keys stay in this computer's keychain. What you send goes straight to the service you chose, under your own account with it. Gradespace does not see it."))

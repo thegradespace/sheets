@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{
     Arc, CellRef, PANE, Provider, RangeRef, RichText, Sheet, SheetApp, Task, Tokens, Ui, Workbook, card, display, kind_words, plan, send, theme,
 };
+use super::{NEW_LINE, sends};
 
 /// The most cells sent from the sheet on show, and from each other sheet.
 pub const MAX_CELLS: usize = 4000;
@@ -391,12 +392,13 @@ pub fn ask_box(app: &mut SheetApp, ui: &mut Ui, t: &Tokens) {
     ui.label(RichText::new(lang.tr("What do you want done?")).font(theme::ui_bold(14.0)).color(t.text));
     let field = ui.add(
         egui::TextEdit::multiline(&mut app.assistant.doing.request)
+            .return_key(NEW_LINE)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
             .hint_text(lang.tr("For example: add up each month, plot it, and correct anything that is wrong")),
     );
     field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "What do you want done?"));
-    let enter = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
+    let enter = sends(ui, &field);
     ui.horizontal_wrapped(|ui| {
         for (name, request) in QUICK {
             if ui.add_enabled(!busy, egui::Button::new(RichText::new(lang.tr(name)).font(theme::ui_font(12.5)))).clicked() {
@@ -406,7 +408,9 @@ pub fn ask_box(app: &mut SheetApp, ui: &mut Ui, t: &Tokens) {
     });
     let ready = !busy && !app.assistant.doing.request.trim().is_empty();
     let button = egui::Button::new(RichText::new(lang.tr("Go")).color(t.on_accent)).fill(t.accent);
-    if ui.add_enabled(ready, button).clicked() || (enter && ready) {
+    let clicked = ui.add_enabled(ready, button).clicked();
+    ui.label(RichText::new(lang.tr("Enter sends it. Shift+Enter starts a new line.")).font(theme::ui_font(12.0)).color(t.text_dim));
+    if clicked || (enter && ready) {
         go(app, Some(ui.ctx()));
     }
 }

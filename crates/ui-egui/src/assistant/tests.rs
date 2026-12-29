@@ -88,7 +88,7 @@ fn a_formula_is_read_with_its_values_and_headings_and_waits_for_send() {
 #[test]
 fn with_the_question_off_it_sends_at_once_and_a_follow_up_keeps_the_subject() {
     let (mut app, service) = app_with_key();
-    app.ui.assistant.ask_first = false;
+    app.ui.assistant.agreed = [true; 2];
     open(&mut app);
     settle(&mut app);
     assert_eq!(app.assistant.sent, 1);
@@ -111,7 +111,7 @@ fn a_cell_without_a_formula_or_a_missing_key_sends_nothing() {
 
     app.session.execute("selection.set", json!({"range": "B7"})).unwrap();
     app.assistant.keys = Arc::new(MemoryKeys::default());
-    app.ui.assistant.ask_first = false;
+    app.ui.assistant.agreed = [true; 2];
     open(&mut app);
     assert_eq!(app.assistant.error, Some(Error::NoKey));
     assert!(app.assistant.show_key, "the key section opens");
@@ -140,7 +140,7 @@ fn a_chart_is_read_as_its_series() {
 #[test]
 fn the_pane_shows_the_answer_and_worth_checking() {
     let (mut app, _) = app_with_key();
-    app.ui.assistant.ask_first = false;
+    app.ui.assistant.agreed = [true; 2];
     open(&mut app);
     settle(&mut app);
     let mut h =
@@ -179,7 +179,7 @@ fn doing(request: &str, replies: &[String]) -> (SheetApp, Arc<InTurn>) {
     let (mut app, _) = app_with_key();
     let service = Arc::new(InTurn { replies: replies.to_vec(), sent: Mutex::default() });
     app.assistant.transport = service.clone();
-    app.ui.assistant.ask_first = false;
+    app.ui.assistant.agreed = [true; 2];
     app.assistant.doing.request = request.to_owned();
     (app, service)
 }
@@ -323,7 +323,7 @@ fn it_asks_when_it_cannot_tell_and_goes_on_with_the_answers() {
 #[test]
 fn with_asking_on_nothing_goes_before_send_and_hidden_sheets_never_do() {
     let (mut app, service) = doing("total it", &[plan(json!([]))]);
-    app.ui.assistant.ask_first = true;
+    app.ui.assistant.ask_every_time = true;
     app.session.execute("home.insertSheet", json!({"name": "Pay"})).unwrap();
     app.session.execute("cell.set", json!({"cell": "A1", "input": "Hidden pay"})).unwrap();
     app.session.execute("sheet.hide", json!({"sheet": "Pay"})).unwrap();
@@ -427,7 +427,7 @@ fn an_answer_waits_for_the_window_that_asked() {
 fn with_no_key_go_asks_for_one_instead_of_offering_send() {
     let (mut app, service) = app_with_key();
     app.assistant.keys = Arc::new(MemoryKeys::default());
-    app.ui.assistant.ask_first = true;
+    app.ui.assistant.ask_every_time = true;
     app.assistant.doing.request = "Add up each month".to_owned();
     work::go(&mut app, None);
     assert!(app.assistant.waiting.is_none(), "nothing to press Send on");
@@ -435,4 +435,45 @@ fn with_no_key_go_asks_for_one_instead_of_offering_send() {
     assert!(app.assistant.show_key);
     assert_eq!(app.assistant.doing.request, "Add up each month", "what was typed is kept");
     assert!(service.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn enter_sends_shift_enter_does_not_and_each_service_is_asked_about_once() {
+    let (mut app, service) = doing("Total", &[plan(json!([])), plan(json!([]))]);
+    app.ui.assistant.agreed = [false; 2];
+    app.grid.pane = Some(PANE.into());
+    let mut h =
+        egui_kittest::Harness::builder().with_size(vec2(1400.0, 900.0)).with_context_setup(crate::framework::install_headless).build_ui_state(
+            |ui, app: &mut SheetApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+    h.run_steps(6);
+    let press = |h: &mut egui_kittest::Harness<'_, SheetApp>, modifiers: egui::Modifiers| {
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers });
+        }
+        h.run_steps(3);
+    };
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "What do you want done?").click();
+    h.run_steps(3);
+    press(&mut h, egui::Modifiers::SHIFT);
+    assert!(h.state().assistant.doing.request.contains('\n'), "Shift+Enter starts a new line");
+    assert!(h.state().assistant.waiting.is_none());
+    press(&mut h, egui::Modifiers::NONE);
+    assert!(h.state().assistant.waiting.is_some(), "the first request waits for Send");
+    assert!(!h.state().assistant.doing.request.ends_with("\n\n"), "Enter adds no line");
+    confirm(h.state_mut(), None);
+    settle(h.state_mut());
+    let app = h.state_mut();
+    app.assistant.doing.request = "Total again".to_owned();
+    work::go(app, None);
+    assert!(app.assistant.waiting.is_none() && app.assistant.running.is_some(), "the next one goes straight away");
+    settle(app);
+    assert_eq!(service.sent.lock().unwrap().len(), 2);
+    app.ui.assistant.provider = Provider::OpenAi;
+    assert!(app.ui.assistant.asks(), "another service is asked about on its own");
 }
