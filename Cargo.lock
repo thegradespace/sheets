@@ -3178,6 +3178,7 @@ version = "0.20.105"
 dependencies = [
  "craft-pdf",
  "craft-stream-codecs",
+ "epaint_default_fonts",
  "harfrust 0.12.0",
  "sha2 0.11.1",
  "skrifa 0.44.0",

@@ -133,6 +133,9 @@ pub trait Host {
     fn random(&mut self) -> f64;
     /// Called when a volatile or dynamic-reference function is used.
     fn note_volatile(&mut self) {}
+    /// Called when a formula reads another workbook nothing was read from: its value can't be
+    /// worked out, so it keeps the one it has.
+    fn note_unread_book(&mut self) {}
     /// The spill range of the dynamic array anchored at `anchor` (`None`: it doesn't spill).
     fn spill_range(&mut self, sheet: usize, anchor: CellRef) -> Option<RangeRef> {
         self.workbook().sheet(sheet)?.spill_ranges.get(&anchor).copied()
@@ -338,11 +341,23 @@ impl<'h> Evaluator<'h> {
         self.deref(ev)
     }
 
-    fn resolve_sheet(&self, s: &SheetSel) -> Result<Vec<usize>, CellError> {
+    fn resolve_sheet(&mut self, s: &SheetSel) -> Result<Vec<usize>, CellError> {
         let wb = self.host.workbook();
         match s {
             SheetSel::Current => Ok(vec![self.sheet]),
-            SheetSel::Named(n) => wb.sheet_index(n).map(|i| vec![i]).ok_or(CellError::Ref),
+            SheetSel::Named(n) => match wb.lookup_sheet(n) {
+                Some(i) => Ok(vec![i]),
+                None => {
+                    if n.starts_with('[') {
+                        self.host.note_unread_book();
+                    }
+                    Err(CellError::Ref)
+                }
+            },
+            SheetSel::Span(a, _) if a.starts_with('[') => {
+                self.host.note_unread_book();
+                Err(CellError::Ref)
+            }
             SheetSel::Span(a, b) => {
                 let (i, j) = (wb.sheet_index(a).ok_or(CellError::Ref)?, wb.sheet_index(b).ok_or(CellError::Ref)?);
                 Ok((i.min(j)..=i.max(j)).collect())
@@ -350,7 +365,7 @@ impl<'h> Evaluator<'h> {
         }
     }
 
-    pub fn reference_areas(&self, r: &Reference) -> Result<Vec<Area>, CellError> {
+    pub fn reference_areas(&mut self, r: &Reference) -> Result<Vec<Area>, CellError> {
         let range = r.range();
         Ok(self.resolve_sheet(&r.sheet)?.into_iter().map(|sheet| Area { sheet, range }).collect())
     }
@@ -497,6 +512,15 @@ impl<'h> Evaluator<'h> {
         let wb = self.host.workbook();
         // Sheet-qualified `Sheet1!Name`. The parser stores the sheet unquoted, so it is used as
         // is (`' Sales '` keeps its spaces) and split at the last `!` (`'a!b'!Name`).
+        if let Some((sheet, bare)) = n.rsplit_once('!').filter(|(sheet, _)| sheet.starts_with('[')) {
+            return match wb.linked_name(sheet, bare) {
+                Some(e) => self.eval(&e),
+                None => {
+                    self.host.note_unread_book();
+                    err(CellError::Name)
+                }
+            };
+        }
         let (scope_sheet, bare) = match n.rsplit_once('!') {
             Some((s, b)) => match wb.sheet_index(s) {
                 Some(i) => (i, b),

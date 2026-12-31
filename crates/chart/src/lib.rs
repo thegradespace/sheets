@@ -27,7 +27,7 @@ pub use axis::{Scale, format_number, nice_scale};
 pub use raster::rasterize;
 pub use render::{Swatch, legend_entries, render, supports_trendline};
 pub use resolve::{default_palette, has_volatile_series, resolve, series_color};
-pub use sparkline::render_sparkline;
+pub use sparkline::{SPARKLINE_DOWN, SparklineSpec, render_sparkline, render_sparkline_spec};
 
 /// Straight (non-premultiplied) RGBA colour.
 pub type Rgba = [u8; 4];

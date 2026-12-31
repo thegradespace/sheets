@@ -12,6 +12,7 @@ mod advanced_filter;
 mod argument_names;
 mod autosave_persist;
 mod autosum_edit;
+mod book_links;
 mod borders;
 mod cascading_filter_values;
 mod cell_editor_caret;

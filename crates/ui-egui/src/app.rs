@@ -237,6 +237,7 @@ impl SheetApp {
             ribbon::show(self, ui);
             crate::file_watch::bar(self, ui);
             crate::csv_bar::bar(self, ui);
+            crate::book_links::bar(self, ui);
             widgets::notice_bar(self, ui);
             // Python mode edits only in the formula bar: it shows while a Python edit is open,
             // also when the preference hides it.

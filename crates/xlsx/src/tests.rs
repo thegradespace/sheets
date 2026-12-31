@@ -23,6 +23,7 @@ mod ink_roundtrip;
 mod kept_shapes;
 mod literal_category_roundtrip;
 mod locale_numfmt;
+mod looks;
 mod malformed;
 mod multilevel_category_roundtrip;
 mod note_box;

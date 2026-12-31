@@ -1050,15 +1050,14 @@ fn cjk_inside_arabic_text_uses_the_cid_font() {
     assert!(find(&pdf, b"/Encoding /UniGB-UTF16-H").is_some(), "the page declares the CID font");
     assert_eq!(utf16_entry(&pdf, "/ActualText").unwrap(), text);
     assert!(text_width(Font::Helvetica, 20.0, text) >= text_width(Font::Helvetica, 20.0, "مرحبا") + 40.0, "two full-width ideographs");
-    for (text, cid_run) in [("مرحبا 😀", &b"<D83DDE00> Tj"[..]), ("مرحبا Привет", &b"<041F04400438043204350442> Tj"[..])] {
-        let mut uncovered = PdfDoc::new();
-        uncovered.add_page(600.0, 300.0).text(30.0, 70.0, 20.0, Font::Helvetica, [0, 0, 0], text);
-        assert!(!uncovered.missing_arabic_font());
-        let pdf = uncovered.finish().unwrap();
-        check_xref(&pdf).unwrap();
-        assert!(find(&pdf, cid_run).is_some(), "{text}: characters the Arabic face lacks fall back like non-Arabic text");
-        assert_eq!(utf16_entry(&pdf, "/ActualText").unwrap(), text);
-    }
+    let (text, cid_run) = ("مرحبا देव", &b"<092609470935> Tj"[..]);
+    let mut uncovered = PdfDoc::new();
+    uncovered.add_page(600.0, 300.0).text(30.0, 70.0, 20.0, Font::Helvetica, [0, 0, 0], text);
+    assert!(!uncovered.missing_arabic_font());
+    let pdf = uncovered.finish().unwrap();
+    check_xref(&pdf).unwrap();
+    assert!(find(&pdf, cid_run).is_some(), "{text}: characters the Arabic face lacks fall back like non-Arabic text");
+    assert_eq!(utf16_entry(&pdf, "/ActualText").unwrap(), text);
 }
 
 #[test]
@@ -1270,7 +1269,10 @@ fn arabic_explicit_base_changes_visual_order_and_preserves_logical_text() {
             .into_iter()
             .map(|item| match item {
                 arabic::Item::Glyph { source, .. } => source,
-                arabic::Item::Latin { text, .. } | arabic::Item::Ext { text, .. } | arabic::Item::Cid { text, .. } => text,
+                arabic::Item::Latin { text, .. }
+                | arabic::Item::Ext { text, .. }
+                | arabic::Item::Cid { text, .. }
+                | arabic::Item::Outline { text, .. } => text,
             })
             .collect::<String>()
     };
@@ -1440,4 +1442,29 @@ fn latin_extended_letters_use_each_faces_own_resource() {
         assert!(find(&pdf, format!("/F{ext} ").as_bytes()).is_some(), "{name}: resource missing");
         assert!(find(&pdf, CID_BASE_FONT.as_bytes()).is_none(), "{name}: CJK font used");
     }
+}
+
+/// Emoji, Greek and Cyrillic are drawn from bundled outlines: real shapes, their own widths, and
+/// text that can still be found and copied.
+#[test]
+fn emoji_greek_and_cyrillic_are_drawn_and_can_be_copied() {
+    for (font, text) in [(Font::Helvetica, "Done 😀 ✔ 🚀"), (Font::HelveticaBoldOblique, "Привет, κόσμε"), (Font::Helvetica, "مرحبا 😀 Привет")]
+    {
+        let mut doc = PdfDoc::new();
+        doc.add_page(600.0, 300.0).text(30.0, 70.0, 20.0, font, [0, 0, 0], text);
+        let pdf = doc.finish().unwrap();
+        check_xref(&pdf).unwrap();
+        assert!(find(&pdf, CID_BASE_FONT.as_bytes()).is_none(), "{text}: set in the CJK font");
+        for c in text.chars().filter(|c| needs_cid(*c) && !arabic::needed(&c.to_string())) {
+            let mapped = format!("> {}\n", arabic::unicode_string(&c.to_string(), false));
+            assert!(find(&pdf, mapped.as_bytes()).is_some(), "{text}: {c} can't be copied");
+        }
+        // A glyph procedure that draws something: a filled outline.
+        assert!(find(&pdf, b" c\n").is_some() || find(&pdf, b" l\n").is_some(), "{text}: no outlines");
+    }
+    // Letters take their own width, not a full square each.
+    assert!(text_width(Font::Helvetica, 10.0, "Привет") < 40.0);
+    assert!((text_width(Font::Helvetica, 10.0, "\u{3b1}") - 5.8).abs() < 1.0);
+    // The mark that asks for an emoji's colour form takes no room.
+    assert_eq!(text_width(Font::Helvetica, 10.0, "\u{2714}\u{fe0f}"), text_width(Font::Helvetica, 10.0, "\u{2714}"));
 }

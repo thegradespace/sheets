@@ -2,6 +2,7 @@
 //! `data.sortAscending`) plus primitive editing commands (`cell.set`, `selection.set`).
 
 pub mod analysis;
+pub mod books;
 pub mod controls;
 pub mod data;
 pub mod draw;
@@ -173,6 +174,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(controls::specs());
         v.extend(equation::specs());
         v.extend(data::specs());
+        v.extend(books::specs());
         v.extend(formulas::specs());
         v.extend(review::specs());
         v.extend(view::specs());
@@ -388,10 +390,15 @@ pub struct Ctx<'a> {
 }
 
 pub(crate) fn edit<R>(s: &mut Session, f: impl FnOnce(&mut Ctx) -> Result<R>) -> Result<R> {
+    let open = s.open_books();
+    // A script or macro may use the workbooks open here, and reads no other file.
+    let files = s.depth() <= 1;
     let d = s.doc_mut()?;
+    let before = std::sync::Arc::clone(&d.wb);
     commit(d, |cx| {
         let r = f(cx)?;
         crate::tables::sync_headers(cx);
+        crate::book_links::fill(cx, &before, &open, files)?;
         Ok(r)
     })
 }

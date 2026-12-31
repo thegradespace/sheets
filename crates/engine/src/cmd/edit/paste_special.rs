@@ -118,6 +118,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
     if cut_move && (transpose || skip_blanks || tiles_r > 1 || tiles_c > 1) {
         return Err(EngineError::Other("The cut area can only be pasted as it is: paste it without Transpose or Skip Blanks, into one cell.".into()));
     }
+    let linked_from = (link && !same_doc).then(|| crate::book_links::sheet_name_in(s, clip.doc_uid, &src_sheet_name)).flatten();
     edit(s, |cx| {
         // Styles from another workbook must be re-interned.
         let dest_name = cx.wb.sheet(dest_sheet).map(|sh| sh.name.clone()).unwrap_or_default();
@@ -211,9 +212,10 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     let old_picture = cx.wb.sheet(dest_sheet).and_then(|sh| sh.cell_pictures.get(&dest)).cloned();
                     let mut new_picture = old_picture.clone();
                     let mut new = old.clone();
-                    let shift = |cell: &Cell| -> Option<std::sync::Arc<Formula>> {
+                    let shift = |cell: &Cell, wb: &mut gridcraft_model::Workbook| -> Option<std::sync::Arc<Formula>> {
                         let f = cell.formula.as_ref()?;
                         let e = f.expr()?;
+                        let e = if same_doc { e } else { crate::book_links::carry(&src_wb, wb, e) };
                         if cut_move {
                             // A moved formula still reads cells on its original sheet. Qualify
                             // those references before the workbook-wide move adjustment below.
@@ -270,10 +272,16 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                     if link {
                         let sheet_prefix = if dest_sheet == clip.sheet && same_doc {
                             String::new()
+                        } else if let Some(there) = &linked_from {
+                            format!("{there}!")
                         } else {
                             format!("{}!", gridcraft_formula::quote_sheet(&src_sheet_name))
                         };
-                        new.formula = Some(std::sync::Arc::new(Formula::new(&format!("={sheet_prefix}{}", sc.a1()))));
+                        let linked = Formula::new(&format!("={sheet_prefix}{}", sc.a1()));
+                        new.formula = Some(std::sync::Arc::new(match linked.expr().filter(|_| linked_from.is_some()) {
+                            Some(e) => Formula::from_expr(crate::book_links::bind(&mut cx.wb, e)?),
+                            None => linked,
+                        }));
                         new.value = Value::Empty;
                         new.py = None;
                         new_picture = None;
@@ -282,7 +290,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                         match what {
                             What::All | What::AllExceptBorders => {
                                 new_picture = src_picture.clone();
-                                new.formula = shift(&sc_cell);
+                                new.formula = shift(&sc_cell, &mut cx.wb);
                                 new.value = if new.formula.is_some() { Value::Empty } else { sc_cell.value.clone() };
                                 new.py = moved_py(&sc_cell)?;
                                 new.rich = sc_cell.rich.clone();
@@ -296,7 +304,7 @@ pub(super) fn paste_special(s: &mut Session, p: &Json) -> Result<Json> {
                             }
                             What::Formulas | What::FormulasAndNumberFormats => {
                                 new_picture = src_picture.clone();
-                                new.formula = shift(&sc_cell);
+                                new.formula = shift(&sc_cell, &mut cx.wb);
                                 new.value = if new.formula.is_some() { Value::Empty } else { sc_cell.value.clone() };
                                 new.py = moved_py(&sc_cell)?;
                                 if what == What::FormulasAndNumberFormats {

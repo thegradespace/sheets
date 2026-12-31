@@ -45,7 +45,7 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         let body = input.strip_prefix('=').unwrap_or(input);
         let expr = wb.name_call_case(parse_typed_formula(body)?);
         check_arg_counts(&expr)?;
-        check_other_workbooks(&expr)?;
+        let expr = crate::book_links::bind(wb, expr)?;
         let mut cell = Cell::formula(Formula::from_expr(expr));
         cell.style = style;
         // Formulas whose result is a date/time get a format from functions like TODAY().
@@ -126,22 +126,6 @@ pub(crate) fn check_arg_counts(expr: &gridcraft_formula::Expr) -> Result<()> {
         Some(msg) => Err(EngineError::Other(msg)),
         None => Ok(()),
     }
-}
-
-/// A formula that reads another workbook (`[Prices.xlsx]Sheet1!A1`) is refused with the reason,
-/// rather than stored to show `#REF!`.
-fn check_other_workbooks(expr: &gridcraft_formula::Expr) -> Result<()> {
-    let mut found = false;
-    expr.walk(&mut |e| {
-        found |= matches!(e, gridcraft_formula::Expr::Ref(r) if r.sheet_name().is_some_and(|s| s.contains('[') && s.contains(']')));
-    });
-    if found {
-        return Err(EngineError::Other(
-            "Gradespace Sheets can't read another workbook from a formula yet. Copy the sheet you need into this workbook, then point the formula at it."
-                .into(),
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {

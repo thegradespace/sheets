@@ -70,7 +70,7 @@ fn sample() -> Workbook {
             vert: VertAlign::Subscript,
             ..Font::default()
         };
-        s.fill = Fill { pattern: PatternType::LightTrellis, fg: Color::Theme(5, -250), bg: Color::Rgb(0x00FF00) };
+        s.fill = Fill { pattern: PatternType::LightTrellis, fg: Color::Theme(5, -250), bg: Color::Rgb(0x00FF00), gradient: None };
     });
     let red = Style {
         font: Font { color: Color::Rgb(0x9C0006), bold: true, ..Font::default() },
@@ -168,6 +168,7 @@ fn sample() -> Workbook {
             color: Color::Rgb(0x638EC6),
             gradient: true,
             show_value: false,
+            look: None,
         },
         CfRule::IconSet {
             set: "3Arrows".into(),
@@ -328,7 +329,14 @@ fn sample() -> Workbook {
         draft: true,
         first_page_number: Some(7),
     };
-    s.sparklines.push(Sparkline { cell: at("J2"), source: "B2:B3".into(), kind: SparklineKind::WinLoss, color: Color::Rgb(0x112233), markers: true });
+    s.sparklines.push(Sparkline {
+        cell: at("J2"),
+        source: "B2:B3".into(),
+        kind: SparklineKind::WinLoss,
+        color: Color::Rgb(0x112233),
+        markers: true,
+        look: None,
+    });
     s.tables.push(Table {
         id: 1,
         name: "Sales Table".into(),
@@ -1087,8 +1095,8 @@ const X14_CF_SHEET: &str = r#"<sheetData/>
 
 /// Rules in the `x14:conditionalFormattings` extension (such as those referring to other sheets)
 /// carry `xm:f` formulas and an inline `x14:dxf`; their priorities interleave with the main
-/// section's. A data bar's linked extension adds no rule, only the bar's solid fill (its other
-/// settings are skipped with a warning); x14 icon sets are skipped with a warning.
+/// section's. A data bar's linked extension adds no rule, only the bar's further settings; x14 icon
+/// sets are skipped with a warning.
 #[test]
 fn x14_conditional_formats_are_read() {
     let (wb, rep) = read_xlsx(&super::minimal(X14_CF_SHEET, &[], "", "")).unwrap();
@@ -1119,9 +1127,10 @@ fn x14_conditional_formats_are_read() {
         r => panic!("{r:?}"),
     }
     // Unsupported x14 kinds still warn, by name; nothing else does.
-    assert!(rep.warnings.iter().any(|w| w.contains("\"dataBar\"")), "{:?}", rep.warnings);
     assert!(rep.warnings.iter().any(|w| w.contains("\"iconSet\"")), "{:?}", rep.warnings);
-    assert_eq!(rep.warnings.iter().filter(|w| w.contains("conditional format")).count(), 2, "{:?}", rep.warnings);
+    assert_eq!(rep.warnings.iter().filter(|w| w.contains("conditional format")).count(), 1, "{:?}", rep.warnings);
+    let CfRule::DataBar { look: Some(look), .. } = &bar.rule else { panic!("{bar:?}") };
+    assert!(look.auto_min && look.auto_max && look.negative == Some(Color::Rgb(0xFF0000)), "{look:?}");
 }
 
 /// A rule referring to another sheet is written in the x14 extension (as the LibreOffice-saved
@@ -1143,7 +1152,14 @@ fn cross_sheet_rules_are_written_in_the_x14_extension() {
     for (i, (rule, stop_if_true)) in rules.into_iter().enumerate() {
         s.cond_formats.push(CondFormat { ranges: vec![rr("E1:E20")], rule, priority: i as u32 + 1, stop_if_true });
     }
-    s.sparklines.push(Sparkline { cell: at("J2"), source: "B2:B3".into(), kind: SparklineKind::Line, color: Color::Auto, markers: false });
+    s.sparklines.push(Sparkline {
+        cell: at("J2"),
+        source: "B2:B3".into(),
+        kind: SparklineKind::Line,
+        color: Color::Auto,
+        markers: false,
+        look: None,
+    });
     let bytes = write_xlsx(&wb).unwrap();
     let (xml, _) = sheet1_xml(&bytes);
     let (main, ext) = xml.split_once("<extLst>").unwrap();
@@ -1881,13 +1897,26 @@ fn solid_data_bar_survives_with_sparklines_and_gradient_neighbours() {
     let mut wb = Workbook::new();
     let s = wb.sheet_mut(0).unwrap();
     s.set_value(at("A1"), Value::Number(1.0));
-    let bar =
-        |gradient: bool, max: CfValueKind| CfRule::DataBar { min: CfValueKind::Min, max, color: Color::Rgb(0x638EC6), gradient, show_value: true };
+    let bar = |gradient: bool, max: CfValueKind| CfRule::DataBar {
+        min: CfValueKind::Min,
+        max,
+        color: Color::Rgb(0x638EC6),
+        gradient,
+        show_value: true,
+        look: None,
+    };
     let rules = [(true, "A1", CfValueKind::Max), (false, "B1", CfValueKind::Formula("$C$1".into())), (false, "D1:D3", CfValueKind::Number(9.0))];
     for (i, (gradient, range, max)) in rules.into_iter().enumerate() {
         s.cond_formats.push(CondFormat { ranges: vec![rr(range)], rule: bar(gradient, max), priority: i as u32 + 1, stop_if_true: false });
     }
-    s.sparklines.push(Sparkline { cell: at("F1"), source: "A1:C1".into(), kind: SparklineKind::Line, color: Color::Rgb(0x376092), markers: false });
+    s.sparklines.push(Sparkline {
+        cell: at("F1"),
+        source: "A1:C1".into(),
+        kind: SparklineKind::Line,
+        color: Color::Rgb(0x376092),
+        markers: false,
+        look: None,
+    });
     let bytes = write_xlsx(&wb).unwrap();
     // x14 cfvo values are `xm:f` children; a `val` attribute there is not valid x14.
     let (xml, _) = sheet1_xml(&bytes);

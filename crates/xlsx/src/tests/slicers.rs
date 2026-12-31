@@ -5,7 +5,7 @@ use gridcraft_model::*;
 
 use crate::{read_xlsx, write_xlsx};
 
-fn part_text(bytes: &[u8], name: &str) -> String {
+pub(super) fn part_text(bytes: &[u8], name: &str) -> String {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut s = String::new();
     std::io::Read::read_to_string(&mut z.by_name(name).unwrap(), &mut s).unwrap();

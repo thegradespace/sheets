@@ -19,6 +19,11 @@ impl<'h> Evaluator<'h> {
             Ev::V(Value::Error(e)) => return err(e),
             _ => return err(CellError::Value),
         };
+        // Only the cells formulas name are read from another workbook, not the ones around them.
+        if self.host.workbook().is_linked(base.sheet) {
+            self.host.note_unread_book();
+            return err(CellError::Ref);
+        }
         let rows = match self.arg_num(args, 1, 0.0) {
             Ok(n) => n.trunc() as i64,
             Err(e) => return err(e),
@@ -75,6 +80,10 @@ impl<'h> Evaluator<'h> {
                 Err(e) => return err(e),
             }
         };
+        if gridcraft_model::linked::split_book(&text).is_some_and(|(_, _, rest)| rest.contains('!')) {
+            self.host.note_unread_book();
+            return err(CellError::Ref);
+        }
         match gridcraft_formula::parse(&text) {
             Ok(Expr::Ref(_)) if !a1_ok => err(CellError::Ref),
             Ok(e @ (Expr::Ref(_) | Expr::Name(_) | Expr::Struct(_))) => match self.eval(&e) {

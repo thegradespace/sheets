@@ -258,19 +258,99 @@ pub enum PatternType {
     LightUp,
     LightGrid,
     LightTrellis,
+    /// The colours of [`Fill::gradient`]; `fg` and `bg` hold its first and last.
+    Gradient,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A gradient cell fill. Whole numbers, so that styles can be compared and hashed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Gradient {
+    /// Colours spread out from a rectangle inside the cell, instead of along a line.
+    pub path: bool,
+    /// The line's angle in thousandths of a degree: 0 runs left to right, 90,000 top to bottom.
+    pub angle: i32,
+    /// The inner rectangle's left, right, top and bottom, in millionths of the cell.
+    pub inner: [u32; 4],
+    /// Positions in millionths, in order, with their colours.
+    pub stops: Vec<(u32, Color)>,
+}
+
+impl Gradient {
+    /// How far along the gradient the point is, 0 to 1, `u` and `v` being fractions of the cell.
+    pub fn position(&self, u: f32, v: f32) -> f32 {
+        if self.path {
+            let [l, r, t, b] = self.inner.map(|e| (e as f32 / 1e6).clamp(0.0, 1.0));
+            let out = |x: f32, lo: f32, hi: f32| {
+                if x < lo {
+                    (lo - x) / lo
+                } else if x > hi && hi < 1.0 {
+                    (x - hi) / (1.0 - hi)
+                } else {
+                    0.0
+                }
+            };
+            return out(u, l, r.max(l)).max(out(v, t, b.max(t))).clamp(0.0, 1.0);
+        }
+        let (s, c) = (self.angle as f32 / 1000.0).to_radians().sin_cos();
+        (((u - 0.5) * c + (v - 0.5) * s) / (c.abs() + s.abs()) + 0.5).clamp(0.0, 1.0)
+    }
+
+    /// The colour at a [`position`](Self::position).
+    pub fn color_at(&self, at: f32, theme: &Theme) -> [u8; 3] {
+        let rgb = |c: &Color| c.resolve(theme).unwrap_or([255, 255, 255]);
+        let mut before: Option<(f32, [u8; 3])> = None;
+        for (pos, color) in &self.stops {
+            let (pos, color) = (*pos as f32 / 1e6, rgb(color));
+            if at <= pos {
+                let Some((p0, c0)) = before.filter(|(p0, _)| pos > *p0) else { return color };
+                let f = ((at - p0) / (pos - p0)).clamp(0.0, 1.0);
+                return [0, 1, 2].map(|i: usize| {
+                    let (a, b) = (c0.get(i).copied().unwrap_or(0) as f32, color.get(i).copied().unwrap_or(0) as f32);
+                    (a + (b - a) * f).round() as u8
+                });
+            }
+            before = Some((pos, color));
+        }
+        before.map_or([255, 255, 255], |(_, c)| c)
+    }
+
+    /// The lines that cut the cell into parts whose colour changes evenly: fractions across, then
+    /// down. `fine` is the number of parts where the gradient runs at an angle.
+    pub fn cuts(&self, fine: usize) -> (Vec<f32>, Vec<f32>) {
+        let even = || (0..=fine.max(1)).map(|i| i as f32 / fine.max(1) as f32).collect::<Vec<_>>();
+        let turn = self.angle.rem_euclid(360_000);
+        if self.path || turn % 90_000 != 0 {
+            return (even(), even());
+        }
+        let mut along: Vec<f32> = self.stops.iter().map(|(p, _)| (*p as f32 / 1e6).clamp(0.0, 1.0)).chain([0.0, 1.0]).collect();
+        if turn >= 180_000 {
+            along.iter_mut().for_each(|x| *x = 1.0 - *x);
+        }
+        along.sort_by(f32::total_cmp);
+        along.dedup();
+        if turn % 180_000 == 0 { (along, vec![0.0, 1.0]) } else { (vec![0.0, 1.0], along) }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fill {
     pub pattern: PatternType,
     /// Pattern foreground (the solid colour for `Solid`).
     pub fg: Color,
     pub bg: Color,
+    /// Read only when `pattern` is [`PatternType::Gradient`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Box<Gradient>>,
 }
 
 impl Fill {
     pub fn solid(c: Color) -> Fill {
-        Fill { pattern: PatternType::Solid, fg: c, bg: Color::Auto }
+        Fill { pattern: PatternType::Solid, fg: c, bg: Color::Auto, gradient: None }
+    }
+
+    /// The gradient in use, if the fill is one.
+    pub fn gradient(&self) -> Option<&Gradient> {
+        self.gradient.as_deref().filter(|g| self.pattern == PatternType::Gradient && !g.stops.is_empty())
     }
 }
 

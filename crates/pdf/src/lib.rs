@@ -3,7 +3,8 @@
 //! - The 14 standard fonts (no embedding) with WinAnsiEncoding, plus approximate width tables
 //!   ([`text_width`]) so callers can measure, align and wrap text. Latin Extended-A letters
 //!   WinAnsiEncoding lacks (ő, ű, ł, č, …) are set in the same face through a second resource with
-//!   a `/Differences` encoding of standard glyph names. Other characters outside
+//!   a `/Differences` encoding of standard glyph names. Greek, Cyrillic, symbols and emoji are
+//!   drawn from bundled outlines in embedded Type3 subsets. Other characters outside
 //!   WinAnsiEncoding (CJK and other scripts) are set in a predefined, non-embedded Adobe-GB1 CID
 //!   font with the `UniGB-UTF16-H` CMap instead of being replaced by `?`. Symbol uses its own
 //!   built-in encoding ([`symbol_code`]), for Greek letters and mathematical operators.
@@ -20,6 +21,7 @@
 
 mod arabic;
 mod metrics;
+mod outlines;
 mod symbol;
 
 pub use symbol::{symbol_code, symbol_width};
@@ -243,7 +245,7 @@ impl Font {
             _ => None,
         };
         if needs_cid(c) {
-            return CID_WIDTH;
+            return outlines::width(self, c).unwrap_or(CID_WIDTH);
         }
         let Some(table) = table else { return 600 };
         let ascii = |c: char| -> Option<u16> {
@@ -419,13 +421,15 @@ enum Run {
     Ansi,
     Ext,
     Cid,
+    /// Drawn glyph by glyph from a bundled face's outlines.
+    Outline,
 }
 
 fn run_kind(c: char) -> Run {
     if ext_code(c).is_some() {
         Run::Ext
     } else if needs_cid(c) {
-        Run::Cid
+        if outlines::has(c) { Run::Outline } else { Run::Cid }
     } else {
         Run::Ansi
     }
@@ -1016,10 +1020,28 @@ impl Page {
             let kind = kind_of(first);
             let end = rest.char_indices().find(|(_, c)| kind_of(*c) != kind).map_or(rest.len(), |(i, _)| i);
             let (run, tail) = rest.split_at(end);
+            if kind == Run::Outline {
+                for c in run.chars() {
+                    let set = match self.arabic.outline(font, c) {
+                        Ok(Some((resource, code))) => format!("/A{resource} {size} Tf\n<{code:02X}> Tj\n"),
+                        Ok(None) => continue,
+                        Err(error) => {
+                            self.error.get_or_insert(error);
+                            return;
+                        }
+                    };
+                    if runs.is_empty() {
+                        let _ = writeln!(runs, "{matrix} Tm");
+                    }
+                    runs.push_str(&set);
+                }
+                rest = tail;
+                continue;
+            }
             let (slot, string) = match kind {
                 Run::Cid => (CID_FONT, pdf_utf16_string(run)),
                 Run::Ext => (EXT_FONT + fi, pdf_ext_string(run)),
-                Run::Ansi => (fi, pdf_string_in(run, symbol)),
+                Run::Ansi | Run::Outline => (fi, pdf_string_in(run, symbol)),
             };
             if let Some(f) = self.fonts.get_mut(slot) {
                 *f = true;

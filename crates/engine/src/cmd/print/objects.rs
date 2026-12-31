@@ -1,6 +1,6 @@
 use super::draw::{Block, PdfMeasure, Xf, draw_prims, rgb_of};
 use super::text::wrap_lines;
-use super::{Anchor, Baseline, CellRef, Font, Page, Point, RangeRef, Rect, ShapeKind, Sheet, TextDirection, Value, Workbook};
+use super::{Anchor, Baseline, CellRef, Font, Page, Point, RangeRef, Rect, ShapeKind, Sheet, TextDirection, Workbook};
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 
@@ -254,18 +254,15 @@ pub(super) fn draw_objects(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, 
 }
 
 fn draw_sparklines(pg: &mut Page, wb: &Workbook, si: usize, sh: &Sheet, b: &Block, block: RangeRef) {
+    let mut groups = crate::sparkline::SparklineCache::default();
     for sp in &sh.sparklines {
         if !block.contains(sp.cell) {
             continue;
         }
-        let vals: Vec<Option<f64>> = match gridcraft_calc::evaluate(wb, si, sp.cell, &sp.source) {
-            Value::Array(a) => a.iter().take(10_000).map(Value::as_f64).collect(),
-            v => vec![v.as_f64()],
-        };
-        let color = rgb_of(sp.color, wb).unwrap_or([0x15, 0x60, 0x82]);
+        let spec = crate::sparkline::sparkline_spec(wb, si, sp, [0x15, 0x60, 0x82], &mut groups);
         let (x, y, w, h) = b.drawn_rect(RangeRef::cell(sp.cell));
         let (wpx, hpx) = (w / b.k, h / b.k);
-        let mut prims = gridcraft_chart::render_sparkline(sp.kind, &vals, [color[0], color[1], color[2], 255], sp.markers, wpx, hpx);
+        let mut prims = gridcraft_chart::render_sparkline_spec(&spec, wpx, hpx);
         if sh.right_to_left {
             for prim in &mut prims {
                 match prim {

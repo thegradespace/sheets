@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 craft-stream-codecs.workspace = true
+epaint_default_fonts = { workspace = true, features = ["monochrome_emoji_fonts"] }
 harfrust = "=0.12.0"
 skrifa = { workspace = true }
 unicode-bidi = "=0.3.18"

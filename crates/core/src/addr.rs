@@ -264,6 +264,11 @@ fn is_r1c1_token(name: &str) -> bool {
 /// `.`, holds anything but letters (any script), digits, `_` and `.`, reads as an A1 cell within
 /// the sheet or as an R1C1 reference, or is a boolean.
 pub fn sheet_needs_quotes(name: &str) -> bool {
+    // A sheet in another workbook: `[1]Sheet1!A1`, `[Prices.xlsx]Sheet1!A1`.
+    if let Some((book, sheet)) = name.strip_prefix('[').and_then(|n| n.split_once(']')) {
+        let plain = !book.is_empty() && book.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        return !plain || (!sheet.is_empty() && sheet_needs_quotes(sheet));
+    }
     let Some(first) = name.chars().next() else {
         return true;
     };

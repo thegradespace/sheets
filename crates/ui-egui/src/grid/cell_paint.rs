@@ -40,7 +40,7 @@ pub(super) fn look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut Cf
         && let Some(st) = &l.style
     {
         if st.fill.pattern != PatternType::None {
-            style.fill = st.fill;
+            style.fill = st.fill.clone();
         }
         if st.font.color != Color::Auto {
             style.font.color = st.font.color;
@@ -78,6 +78,8 @@ pub(super) fn look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut Cf
     let mut fill = match style.fill.pattern {
         PatternType::None => None,
         PatternType::Solid => style.fill.fg.resolve(&wb.theme).map(theme::color32),
+        // The colour halfway along, for text over the fill; the grid paints the rest over it.
+        PatternType::Gradient => style.fill.gradient().map(|g| theme::color32(g.color_at(0.5, &wb.theme))),
         _ => {
             // Patterns: approximate with a blend of foreground and background.
             let fg = style.fill.fg.resolve(&wb.theme).unwrap_or([0, 0, 0]);

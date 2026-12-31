@@ -91,6 +91,8 @@ pub(super) struct PassHost<'a> {
     stack_top: usize,
     /// Whether an evaluation ran past the stack budget since the innermost formula started.
     out_of_stack: bool,
+    /// Whether the innermost formula reads another workbook nothing was read from.
+    unread_book: bool,
     /// Sum and count of blocks that hold only constants, for `range_sum`. Keyed by sheet, first
     /// cell and last column; each value maps a last row to the block's result (`None`: the block
     /// has a formula, a Python cell, an error value or a spilled value, so every longer one has too).
@@ -140,6 +142,7 @@ impl<'a> PassHost<'a> {
             precision: wb.calc.precision_as_displayed.then(crate::DisplayedPrecision::new),
             stack_top: 0,
             out_of_stack: false,
+            unread_book: false,
             sums: HashMap::default(),
             searched: HashMap::default(),
             indexed: 0,
@@ -348,10 +351,13 @@ impl PassHost<'_> {
         }
         let expr = std::sync::Arc::clone(expr);
         let outer_out_of_stack = std::mem::replace(&mut self.out_of_stack, false);
+        let outer_unread = std::mem::replace(&mut self.unread_book, false);
         let v = {
             let mut ev = Evaluator::new(self, k.0, k.1);
             ev.value(&expr)
         };
+        let unread = std::mem::replace(&mut self.unread_book, outer_unread);
+        let v = if unread { self.wb.sheet(k.0).map(|s| s.value(k.1)).unwrap_or_default() } else { v };
         let out_of_stack = std::mem::replace(&mut self.out_of_stack, outer_out_of_stack);
         if out_of_stack && self.depth > 1 && self.suspend.is_none() {
             // It ran out of the stack left below the formulas that read it: it is calculated
@@ -580,6 +586,9 @@ impl Host for PassHost<'_> {
     }
     fn stack_top(&self) -> Option<usize> {
         (self.depth > 1).then_some(self.stack_top)
+    }
+    fn note_unread_book(&mut self) {
+        self.unread_book = true;
     }
     fn stack_exhausted(&mut self) {
         self.out_of_stack = true;

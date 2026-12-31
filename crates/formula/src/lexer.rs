@@ -110,7 +110,10 @@ fn quoted(src: &str, chars: &[(usize, char)], i: usize, start: usize, out: &mut 
     if char_at(chars, j) != Some('!') {
         return Err(LexError { msg: "expected ! after sheet name".into(), pos: byte_pos(src, chars, j) });
     }
-    let (first, last) = match value.split_once(':') {
+    // A colon before the end of a book's brackets is in its path (`C:\Books\[a.xlsx]Sheet1`).
+    let sheets = value.rfind(']').unwrap_or(0);
+    let colon = value.get(sheets..).and_then(|s| s.find(':')).map(|i| sheets + i);
+    let (first, last) = match colon.and_then(|i| Some((value.get(..i)?, value.get(i + 1..)?))) {
         Some((first, last)) => (first.to_string(), Some(last.to_string())),
         None => (value, None),
     };
@@ -128,6 +131,23 @@ fn error_literal(src: &str, chars: &[(usize, char)], i: usize, start: usize, out
     let end = i + error.as_str().chars().count();
     emit(src, chars, out, Tok::Error(error), start, end);
     Ok(end)
+}
+
+/// Where the `!` is after an unquoted sheet in another workbook (`[1]Sheet1!`, `[Prices.xlsx]Q1!`,
+/// `[1]!` before a name) whose `[` is at `i`.
+fn other_book(chars: &[(usize, char)], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while char_at(chars, j).is_some_and(|c| !matches!(c, '[' | ']' | '\'' | '"' | '!')) {
+        j += 1;
+    }
+    if j == i + 1 || char_at(chars, j) != Some(']') {
+        return None;
+    }
+    j += 1;
+    while char_at(chars, j).is_some_and(is_word_char) {
+        j += 1;
+    }
+    (char_at(chars, j) == Some('!')).then_some(j)
 }
 
 fn structured_ref(src: &str, chars: &[(usize, char)], i: usize, start: usize, out: &mut Vec<Token>) -> Result<usize, LexError> {
@@ -296,7 +316,15 @@ pub fn tokenize_locale(src: &str, locale: crate::FormulaLocale) -> Result<Vec<To
                 i = error_literal(src, &chars, i, start, &mut out)?;
             }
             '[' => {
-                i = structured_ref(src, &chars, i, start, &mut out)?;
+                let after_table = out.last().is_some_and(|t: &Token| t.end == start && matches!(t.tok, Tok::Word(_)));
+                match other_book(&chars, i).filter(|_| !after_table) {
+                    Some(end) => {
+                        let name = chars.get(i..end).map(|s| s.iter().map(|c| c.1).collect()).unwrap_or_default();
+                        push(&mut out, Tok::Sheet(name, None), end + 1);
+                        i = end + 1;
+                    }
+                    None => i = structured_ref(src, &chars, i, start, &mut out)?,
+                }
             }
             '.' if ch(i + 1) == Some(':') => {
                 // Trim reference `A1.:E10` / `A1.:.E10` (the word before stopped at the dot).

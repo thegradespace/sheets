@@ -197,6 +197,7 @@ pub fn read_xlsb(bytes: &[u8]) -> Result<(Workbook, ReadReport), IoError> {
     let (preserved, ordinal_map) = preserve_external_links(&external_links, &mut report);
     if let Some(preserved) = preserved {
         wb.preserved = Some(Arc::new(preserved));
+        crate::passthrough::read_links(&mut wb);
     }
     if let Some(remap) = ordinal_map {
         remap_workbook_external_ordinals(&mut wb, &remap, &mut report);
@@ -270,8 +271,7 @@ fn remap_workbook_external_ordinals(wb: &mut Workbook, remap: &[Option<usize>], 
             let Some(fm) = &cell.formula else { continue };
             match remap_external_formula(&fm.text, remap) {
                 Ok(Some(rewritten)) => {
-                    let mut updated = (**fm).clone();
-                    updated.text = rewritten;
+                    let updated = gridcraft_model::Formula { array: fm.array, dynamic: fm.dynamic, ..gridcraft_model::Formula::new(&rewritten) };
                     cell.formula = Some(Arc::new(updated));
                 }
                 Ok(None) => {}

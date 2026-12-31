@@ -161,6 +161,7 @@ impl Session {
     /// Makes a window active, swapping its view into its workbook. Unknown ids are ignored.
     pub fn activate_window(&mut self, id: u64) {
         self.enter_window(id, true);
+        self.follow_open_books();
     }
 
     /// Makes a window the one commands act on while the interface draws it, without counting as

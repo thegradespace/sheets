@@ -39,6 +39,8 @@ const DENIED: &[(&str, &str)] = &[
     ("view.hideWindow", "macros don't open, hide or show windows"),
     ("view.unhideWindow", "macros don't open, hide or show windows"),
     ("control.press", "macros don't press form controls"),
+    ("data.updateLinks", "macros don't read other workbooks"),
+    ("data.changeLink", "macros don't read other workbooks"),
 ];
 
 /// Commands under a denied prefix that only change the workbook.

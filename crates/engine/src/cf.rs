@@ -5,8 +5,73 @@ use std::collections::{HashMap, HashSet};
 
 use gridcraft_core::{CellRef, RangeRef, Value, compare};
 use gridcraft_model::{
-    CfOperator, CfRule, CfValueKind, Color, CondFormat, PatternType, Sheet, Style, Table, Underline, Workbook, default_icon_thresholds,
+    CfOperator, CfRule, CfValueKind, Color, CondFormat, DataBarAxis, DataBarDirection, DataBarLook, PatternType, Sheet, Style, Table, Underline,
+    Workbook, default_icon_thresholds,
 };
+
+/// A data bar as drawn: positions are fractions of the cell's width from its left edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub from: f32,
+    pub to: f32,
+    pub rgb: [u8; 3],
+    /// Fades towards the end away from where the bar starts.
+    pub gradient: bool,
+    pub border: Option<[u8; 3]>,
+    /// The bar starts at `to` and grows leftwards.
+    pub leftwards: bool,
+    /// A line at zero.
+    pub axis: Option<(f32, [u8; 3])>,
+}
+
+impl Bar {
+    /// The colour a gradient bar fades to.
+    pub fn light(&self) -> [u8; 3] {
+        self.rgb.map(|c| ((u16::from(c) + 255 * 3) / 4) as u8)
+    }
+
+    /// The colours at the bar's left and right ends.
+    pub fn ends(&self) -> ([u8; 3], [u8; 3]) {
+        match (self.gradient, self.leftwards) {
+            (false, _) => (self.rgb, self.rgb),
+            (true, false) => (self.rgb, self.light()),
+            (true, true) => (self.light(), self.rgb),
+        }
+    }
+}
+
+/// How `n` is drawn by a bar running from `lo` to `hi`.
+fn styled_bar(wb: &Workbook, n: f64, (lo, hi): (f64, f64), color: Color, gradient: bool, look: &DataBarLook) -> Bar {
+    let rgb = |c: Color, auto: [u8; 3]| c.resolve(&wb.theme).unwrap_or(auto);
+    let lo = if look.auto_min { lo.min(0.0) } else { lo };
+    let hi = if look.auto_max { hi.max(0.0) } else { hi };
+    let share = |v: f64| if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 1.0 };
+    let (min_len, max_len) = (f32::from(look.min_length.min(100)) / 100.0, f32::from(look.max_length.min(100)) / 100.0);
+    let below = n < 0.0;
+    let positive = rgb(color, [0x63, 0x8E, 0xC6]);
+    let fill = look.negative.filter(|_| below).map_or(positive, |c| rgb(c, [255, 0, 0]));
+    let border = look.border.map(|c| look.negative_border.filter(|_| below).map_or_else(|| rgb(c, positive), |c| rgb(c, [255, 0, 0])));
+    let axis = |at: f32| Some((at, look.axis_color.map_or([0, 0, 0], |c| rgb(c, [0, 0, 0]))));
+    let bar = |from: f32, to: f32, leftwards: bool, axis: Option<(f32, [u8; 3])>| Bar { from, to, rgb: fill, gradient, border, leftwards, axis };
+    if lo >= 0.0 || look.axis == DataBarAxis::None {
+        return bar(0.0, min_len + share(n) * (max_len - min_len).max(0.0), false, None);
+    }
+    let zero = match look.axis {
+        DataBarAxis::Middle => 0.5,
+        _ => share(0.0),
+    };
+    let reach = match look.axis {
+        // Both halves on one scale, so that equal amounts either side look equal.
+        DataBarAxis::Middle => (n.abs() / lo.abs().max(hi.abs())).min(1.0) as f32 * 0.5,
+        _ => (share(n) - zero).abs(),
+    } * max_len;
+    if below { bar(zero - reach, zero, true, axis(zero)) } else { bar(zero, zero + reach, false, axis(zero)) }
+}
+
+/// The bar seen in a mirror, for cells read from the right.
+fn mirrored(b: Bar) -> Bar {
+    Bar { from: 1.0 - b.to, to: 1.0 - b.from, leftwards: !b.leftwards, axis: b.axis.map(|(at, c)| (1.0 - at, c)), ..b }
+}
 
 /// The conditional look of one cell.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,8 +80,7 @@ pub struct CfLook {
     pub style: Option<Style>,
     /// Fill from a colour scale (RGB).
     pub scale_fill: Option<[u8; 3]>,
-    /// Data bar: fraction 0..=1 of the cell width, colour, gradient.
-    pub bar: Option<(f32, [u8; 3], bool)>,
+    pub bar: Option<Bar>,
     /// Icon: set name and index (0 = lowest).
     pub icon: Option<(String, usize)>,
     pub hide_value: bool,
@@ -274,6 +338,26 @@ fn time_period_matches(wb: &Workbook, period: &str, serial: f64) -> bool {
     }
 }
 
+/// The bar a data bar rule draws for the value `n` between the ends `lo` and `hi`.
+fn cell_bar(wb: &Workbook, sh: &Sheet, n: f64, (lo, hi): (f64, f64), color: Color, gradient: bool, look: Option<&DataBarLook>) -> Bar {
+    let bar = match look {
+        Some(look) => styled_bar(wb, n, (lo, hi), color, gradient, look),
+        None => {
+            let lo = lo.min(0.0);
+            let frac = if hi > lo { ((n - lo) / (hi - lo)).clamp(0.0, 1.0) as f32 } else { 1.0 };
+            let rgb = color.resolve(&wb.theme).unwrap_or([0x63, 0x8E, 0xC6]);
+            let to = if frac > 0.0 { frac * 0.9 + 0.1 } else { 0.0 };
+            Bar { from: 0.0, to, rgb, gradient, border: gradient.then_some(rgb), leftwards: false, axis: None }
+        }
+    };
+    let from_right = match look.map(|l| l.direction).unwrap_or_default() {
+        DataBarDirection::Context => sh.right_to_left,
+        DataBarDirection::LeftToRight => false,
+        DataBarDirection::RightToLeft => true,
+    };
+    if from_right { mirrored(bar) } else { bar }
+}
+
 impl CfCache {
     pub fn new() -> Self {
         Self::default()
@@ -356,18 +440,12 @@ impl CfCache {
                     }
                     None
                 }
-                CfRule::DataBar { min, max, color, gradient, show_value } => {
+                CfRule::DataBar { min, max, color, gradient, show_value, look } => {
                     if let Some(n) = v.as_f64() {
                         let lo = threshold(wb, sheet, c, st, min);
                         let hi = threshold(wb, sheet, c, st, max);
-                        let lo = if lo > 0.0 { 0.0 } else { lo };
-                        let frac = if hi > lo { ((n - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 1.0 };
                         if out.bar.is_none() {
-                            out.bar = Some((
-                                (frac as f32) * 0.9 + 0.1 * (frac > 0.0) as u8 as f32,
-                                color.resolve(&wb.theme).unwrap_or([0x63, 0x8E, 0xC6]),
-                                *gradient,
-                            ));
+                            out.bar = Some(cell_bar(wb, sh, n, (lo, hi), *color, *gradient, look.as_deref()));
                             out.hide_value |= !show_value;
                             any = true;
                         }
@@ -427,7 +505,7 @@ fn layer_under(style: &mut Style, lower: &Style) {
         style.align.reading_order = lower.align.reading_order;
     }
     if style.fill.pattern == PatternType::None {
-        style.fill = lower.fill;
+        style.fill = lower.fill.clone();
     }
     if style.font.color == Color::Auto {
         style.font.color = lower.font.color;

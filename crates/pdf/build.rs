@@ -1,7 +1,56 @@
 use std::fmt::Write as _;
 
 fn main() -> Result<(), String> {
-    arabic_fonts()
+    arabic_fonts()?;
+    latin_fonts()
+}
+
+/// Embed Liberation Sans, for the letters outside the standard fonts' encoding (Greek, Cyrillic).
+/// Without the optional font bundle those keep the CJK font's wide spacing.
+fn latin_fonts() -> Result<(), String> {
+    use std::path::PathBuf;
+    let mut entries = String::new();
+    if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
+        for line in manifest_lines(&dir, "fonts/latin-manifest.txt")? {
+            let [family, style, file, _scripts, _licence, licence_file, checksum, _source] = line.as_slice() else { continue };
+            if family == "Liberation Sans" && (style == "Regular" || style == "Bold") {
+                let path = checked_font(&dir, file, licence_file, checksum)?;
+                let _ = writeln!(entries, "    ({style:?}, include_bytes!({path:?})),");
+            }
+        }
+        if entries.lines().count() != 2 {
+            return Err("craft-fonts has no Liberation Sans Regular and Bold; update the checkout".into());
+        }
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("latin_fonts.rs");
+    std::fs::write(&out, format!("pub(crate) static LATIN_FONTS: &[(&str, &[u8])] = &[\n{entries}];\n"))
+        .map_err(|e| format!("writing {}: {e}", out.display()))
+}
+
+fn manifest_lines(dir: &std::path::Path, manifest: &str) -> Result<Vec<Vec<String>>, String> {
+    let path = dir.join(manifest);
+    println!("cargo::rerun-if-changed={}", path.display());
+    let text = String::from_utf8(read_font_input(&path, 1 << 20)?).map_err(|e| e.to_string())?;
+    let rows = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    Ok(rows.map(|l| l.split(" | ").map(|f| f.trim().to_string()).collect()).collect())
+}
+
+/// The full path of a manifest's font file, once it is inside the checkout and matches its checksum.
+fn checked_font(dir: &std::path::Path, file: &str, licence_file: &str, checksum: &str) -> Result<std::path::PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let root = dir.canonicalize().map_err(|e| format!("craft-fonts directory: {e}"))?;
+    let path = root.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;
+    let licence = root.join(licence_file).canonicalize().map_err(|e| format!("{licence_file}: {e}"))?;
+    if !path.starts_with(&root) || !licence.starts_with(&root) {
+        return Err("craft-fonts paths must stay inside the checkout".into());
+    }
+    println!("cargo::rerun-if-changed={}", path.display());
+    println!("cargo::rerun-if-changed={}", licence.display());
+    let bytes = read_font_input(&path, 64 << 20)?;
+    if Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>() != checksum {
+        return Err(format!("checksum mismatch for {file}"));
+    }
+    Ok(path)
 }
 
 /// Embed only Arabic fallback faces from the optional, separately licensed font bundle.

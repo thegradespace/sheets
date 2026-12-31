@@ -349,6 +349,9 @@ pub struct Workbook {
     /// Unmodelled file content kept for saving (package root and workbook level). Not in JSON.
     #[serde(skip)]
     pub preserved: Option<Arc<crate::preserved::Preserved>>,
+    /// The other workbooks formulas here read, in the order formulas number them.
+    #[serde(default, skip_serializing_if = "no_links")]
+    pub links: Arc<Vec<crate::linked::LinkedBook>>,
     /// The folder the workbook was read from, which relative paths to linked workbooks in
     /// `preserved` are relative to. Saving into another folder rewrites them from there. Not in JSON.
     #[serde(skip)]
@@ -368,6 +371,10 @@ pub struct Workbook {
     /// the links in memory are still written for the old one. Not in JSON.
     #[serde(skip)]
     pub source_path: Option<std::path::PathBuf>,
+}
+
+fn no_links(l: &Arc<Vec<crate::linked::LinkedBook>>) -> bool {
+    l.is_empty()
 }
 
 fn is_all(s: &ShowObjects) -> bool {
@@ -582,10 +589,13 @@ impl Workbook {
                     }
                     v
                 });
-            let sparklines = sh.sparklines.iter().any(|sp| changes(&sp.source)).then(|| {
+            let sparklines = sh.sparklines.iter().any(|sp| changes(&sp.source) || sp.dates().is_some_and(changes)).then(|| {
                 let mut v = sh.sparklines.clone();
                 v.iter_mut().for_each(|sp| {
                     rewrite_text(&mut sp.source, &f);
+                    if let Some(dates) = sp.look.as_mut().and_then(|l| l.dates.as_mut()) {
+                        rewrite_text(dates, &f);
+                    }
                 });
                 v
             });
@@ -668,6 +678,7 @@ impl Workbook {
             macros_unread: Arc::default(),
             text_defaults: TextDefaults::default(),
             preserved: None,
+            links: Arc::default(),
             source_dir: None,
             own_region: None,
             csv_reading: None,
@@ -678,8 +689,9 @@ impl Workbook {
     pub fn region(&self) -> &'static gridcraft_core::Region {
         self.own_region.unwrap_or_else(gridcraft_core::region::default_region)
     }
+    /// The sheet at `i`, or a linked workbook's (see [`Workbook::lookup_sheet`]).
     pub fn sheet(&self, i: usize) -> Option<&Sheet> {
-        self.sheets.get(i).map(|s| s.as_ref())
+        self.sheets.get(i).map(|s| s.as_ref()).or_else(|| self.linked_sheet(i))
     }
     pub fn sheet_mut(&mut self, i: usize) -> Option<&mut Sheet> {
         self.sheets.get_mut(i).map(Arc::make_mut)

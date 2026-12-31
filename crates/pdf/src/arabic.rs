@@ -10,6 +10,7 @@ use skrifa::{
 };
 use unicode_bidi::BidiInfo;
 
+use crate::outlines::{self, Source};
 use crate::{CID_FONT, EXT_FONT, Error, FONT_COUNT, Font, Run, TextDirection, n, pdf_ext_string, pdf_string, pdf_utf16_string, run_kind};
 
 include!(concat!(env!("OUT_DIR"), "/arabic_fonts.rs"));
@@ -47,7 +48,7 @@ pub(crate) fn needed(text: &str) -> bool {
     text.chars().any(|ch| matches!(ch as u32, 0x0600..=0x06ff | 0x0750..=0x077f | 0x0870..=0x089f | 0x08a0..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfefc | 0x10e60..=0x10e7f | 0x1ee00..=0x1eeff))
 }
 
-fn bold(font: Font) -> bool {
+pub(crate) fn bold(font: Font) -> bool {
     matches!(
         font,
         Font::HelveticaBold | Font::HelveticaBoldOblique | Font::TimesBold | Font::TimesBoldItalic | Font::CourierBold | Font::CourierBoldOblique
@@ -216,6 +217,11 @@ pub(crate) enum Item {
         text: String,
         x: f32,
     },
+    /// Characters drawn from another bundled face's outlines.
+    Outline {
+        text: String,
+        x: f32,
+    },
 }
 
 pub(crate) struct Layout {
@@ -272,6 +278,7 @@ pub(crate) fn layout(font: Font, text: &str, direction: TextDirection) -> Result
                         layout.items.push(match run.first().map(|&ch| run_kind(ch)) {
                             Some(Run::Cid) => Item::Cid { text, x },
                             Some(Run::Ext) => Item::Ext { text, x },
+                            Some(Run::Outline) => Item::Outline { text, x },
                             _ => Item::Latin { text, x },
                         });
                     }
@@ -345,7 +352,7 @@ pub(crate) fn vertical_extents(font: Font, text: &str, direction: TextDirection)
                 ascent = ascent.max(y + top);
                 descent = descent.max(-y - bottom);
             }
-            Item::Latin { .. } | Item::Ext { .. } | Item::Cid { .. } => {
+            Item::Latin { .. } | Item::Ext { .. } | Item::Cid { .. } | Item::Outline { .. } => {
                 ascent = ascent.max(800.0);
                 descent = descent.max(220.0);
             }
@@ -425,7 +432,7 @@ fn is_control(ch: char) -> bool {
 
 #[derive(Default)]
 pub(crate) struct Subset {
-    keys: BTreeMap<(u32, bool, bool, String), usize>,
+    keys: BTreeMap<(Source, u32, bool, bool, String), usize>,
     glyphs: Vec<Glyph>,
     bytes: usize,
     /// Some text on the page set a run in the CJK CID font, so the page must declare it.
@@ -453,7 +460,7 @@ fn glyph_procedure(glyph: &Glyph) -> String {
 
 impl Subset {
     fn insert(&mut self, font: Font, id: u32, source: String) -> Result<usize, Error> {
-        let key = (id, bold(font), italic(font), source.clone());
+        let key = (Source::Arabic, id, bold(font), italic(font), source.clone());
         if let Some(index) = self.keys.get(&key) {
             return Ok(*index);
         }
@@ -471,14 +478,45 @@ impl Subset {
         if pen.full || self.bytes.saturating_add(pen.path.len()).saturating_add(source.len().saturating_mul(2)) > MAX_SUBSET_BYTES {
             return Err(Error("Arabic PDF outlines exceed the page size limit".into()));
         }
+        Ok(self.keep(key, pen, width, source, face.synthetic_bold))
+    }
+
+    /// The resource number and code of `c` drawn from the faces in [`outlines`]; `None` for a
+    /// character that only joins or varies its neighbours.
+    pub(crate) fn outline(&mut self, font: Font, c: char) -> Result<Option<(usize, usize)>, Error> {
+        let Some((from, id, width)) = outlines::glyph(font, c).filter(|_| !outlines::is_joiner(c)) else { return Ok(None) };
+        let place = |index: usize| Some((index / 255 + 1, index % 255 + 1));
+        // Emoji have one weight and don't lean.
+        let slanted = italic(font) && matches!(from, Source::Sans | Source::SansBold);
+        let source = c.to_string();
+        let key = (from, id, false, slanted, source.clone());
+        if let Some(index) = self.keys.get(&key) {
+            return Ok(place(*index));
+        }
+        if self.glyphs.len() >= MAX_SUBSET_GLYPHS {
+            return Err(Error("PDF page has too many distinct symbols".into()));
+        }
+        let raw = from.font().ok_or_else(|| Error("A bundled PDF font can't be read".into()))?;
+        let mut pen = Pen { shear: if slanted { 0.212_556_56 } else { 0.0 }, ..Default::default() };
+        if let Some(glyph) = raw.outline_glyphs().get(id.into()) {
+            glyph
+                .draw(DrawSettings::unhinted(Size::new(from.size()), skrifa::instance::LocationRef::default()), &mut pen)
+                .map_err(|e| Error(format!("Cannot draw a PDF symbol: {e}")))?;
+        }
+        if pen.full || self.bytes.saturating_add(pen.path.len()).saturating_add(source.len() * 2) > MAX_SUBSET_BYTES {
+            return Err(Error("PDF symbol outlines exceed the page size limit".into()));
+        }
+        Ok(place(self.keep(key, pen, width.round(), source, false)))
+    }
+
+    fn keep(&mut self, key: (Source, u32, bool, bool, String), pen: Pen, width: f32, source: String, emboldened: bool) -> usize {
         let index = self.glyphs.len();
         self.bytes += pen.path.len() + source.len() * 2;
-        let emboldened = face.synthetic_bold;
         let grow = if emboldened { SYNTHETIC_BOLD_STROKE / 2.0 } else { 0.0 };
         let [x0, y0, x1, y1] = pen.bounds;
         self.glyphs.push(Glyph { path: pen.path, width, source, bounds: [x0 - grow, y0 - grow, x1 + grow, y1 + grow], emboldened });
         self.keys.insert(key, index);
-        Ok(index)
+        index
     }
 
     pub(crate) fn text(&mut self, font: Font, text: &str, size: f32, direction: TextDirection) -> Result<String, Error> {
@@ -513,6 +551,15 @@ impl Subset {
                         n(x * size / 1000.0),
                         pdf_ext_string(&text)
                     );
+                }
+                Item::Outline { text, x } => {
+                    let mut x = x;
+                    for c in text.chars() {
+                        if let Some((resource, code)) = self.outline(font, c)? {
+                            let _ = writeln!(out, "/A{resource} {} Tf 1 0 0 1 {} 0 Tm <{code:02X}> Tj", n(size), n(x * size / 1000.0));
+                        }
+                        x += f32::from(font.char_width(c));
+                    }
                 }
                 Item::Cid { text, x } => {
                     self.uses_cid = true;

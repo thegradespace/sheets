@@ -24,7 +24,7 @@
 //!   drawings, charts, tables, PivotTables, comments, slicers…) is not kept: it would point at
 //!   content that no longer exists in the same form.
 //! - External relationship targets (the path of a linked workbook) are kept as text and never
-//!   opened, followed or refreshed. A relative path to a linked workbook is rewritten when the
+//!   opened or followed here. A relative path to a linked workbook is rewritten when the
 //!   workbook is saved into another folder ([`rebase_links`]), so it still names the same file.
 //! - Sheet content lives on the sheet: deleting the sheet drops it, Copy Sheet doesn't copy it.
 //!   A kept pivot cache no kept PivotTable uses any more is dropped with it.
@@ -58,6 +58,7 @@ use crate::read::Ctx;
 use crate::write::{NS_REL, Out, Rels, XML_DECL};
 use crate::xml::{self, esc_attr};
 
+mod books;
 mod chart_edit;
 mod pivots;
 mod queries;
@@ -65,10 +66,11 @@ mod read;
 mod rebase;
 mod write;
 
+pub use books::{read_links, with_links};
 pub use pivots::{KeptPivots, kept_pivot};
 pub use queries::{QueryOut, kept_query};
 pub use read::KeptReader;
-pub use rebase::{SheetKept, rebase_links};
+pub use rebase::{SheetKept, encode_name, rebase_links};
 #[cfg(test)]
 pub(crate) use write::sheet_names_in;
 pub use write::{

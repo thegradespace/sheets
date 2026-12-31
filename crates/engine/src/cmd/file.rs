@@ -130,6 +130,8 @@ fn open_file(s: &mut Session, p: &Json) -> Result<Json> {
     doc.content_kind = content_kind;
     doc.csv = csv;
     let i = s.add_document(doc);
+    let waiting = s.book_links().iter().any(|b| !b.open);
+    s.doc_mut()?.links_waiting = waiting;
     // Dates and money show as they are, not as ####, when the bar speaks of them. The file has no
     // widths to keep, and opening it changes nothing in it.
     if s.active().is_some_and(|d| d.csv.is_some())

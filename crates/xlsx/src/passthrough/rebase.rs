@@ -157,32 +157,58 @@ fn close_tag_from(x: &str, from: usize, local: &str) -> Option<usize> {
 
 /// `wb` as it is saved into the folder `to` (absolute): the relative paths of its linked
 /// workbooks, relative to the folder it was read from, are rewritten relative to `to`, as Excel
-/// does on Save As, or made absolute when no relative path exists (another drive). `None` when
-/// nothing changes.
+/// does on Save As, or made absolute when no relative path exists (another drive). A link made or
+/// refreshed here names its file by a relative path where there is one, as Excel writes it.
+/// `None` when nothing changes.
 pub fn rebase_links(wb: &Workbook, to: &Path) -> Option<Workbook> {
-    let p = wb.preserved.as_deref()?;
-    let from = Folder::of(wb.source_dir.as_deref()?)?;
     let to = Folder::of(to)?;
-    if from == to {
-        return None;
+    let from = wb.source_dir.as_deref().and_then(Folder::of);
+    let moved = |target: &str| from.as_ref().filter(|f| **f != to).and_then(|f| rebase(target, f, &to));
+    let mut preserved = None;
+    if let Some(p) = wb.preserved.as_deref() {
+        let mut parts = p.parts.clone();
+        let mut changed = false;
+        for r in parts.iter_mut().flat_map(|part| part.rels.iter_mut()) {
+            if r.external
+                && is_kind(r, &["externalLinkPath"])
+                && let Some(target) = moved(&r.target)
+            {
+                r.target = target;
+                changed = true;
+            }
+        }
+        preserved = changed.then(|| Arc::new(Preserved { parts, ..p.clone() }));
     }
-    let mut parts = p.parts.clone();
-    let mut changed = false;
-    for r in parts.iter_mut().flat_map(|part| part.rels.iter_mut()) {
-        if r.external
-            && is_kind(r, &["externalLinkPath"])
-            && let Some(target) = rebase(&r.target, &from, &to)
-        {
-            r.target = target;
-            changed = true;
+    let mut links = Vec::clone(&wb.links);
+    let mut relinked = false;
+    for b in links.iter_mut().filter(|b| b.part.is_none()) {
+        if let Some(target) = moved(&b.target).or_else(|| from_absolute(&b.target, &to)) {
+            b.target = target;
+            relinked = true;
         }
     }
-    if !changed {
+    if preserved.is_none() && !relinked {
         return None;
     }
     let mut out = wb.clone();
-    out.preserved = Some(Arc::new(Preserved { parts, ..p.clone() }));
+    if preserved.is_some() {
+        out.preserved = preserved;
+    }
+    out.links = Arc::new(links);
     Some(out)
+}
+
+/// A `file:///` address on this computer, relative to `to` when both are on one drive.
+fn from_absolute(target: &str, to: &Folder) -> Option<String> {
+    let path = gridcraft_model::linked::decode(target.strip_prefix("file://")?);
+    // `file:///C:/Books/a.xlsx` is `C:\Books\a.xlsx`; `file:///Users/a.xlsx` keeps its first slash.
+    let drive = path.get(1..).filter(|p| p.as_bytes().get(1) == Some(&b':'));
+    let file = Folder::of(Path::new(drive.unwrap_or(&path)))?;
+    let (name, dir) = file.names.split_last()?;
+    if !file.root.eq_ignore_ascii_case(&to.root) {
+        return None;
+    }
+    rebase(&encode_name(name), &Folder { root: file.root.clone(), names: dir.to_vec() }, to)
 }
 
 /// An absolute folder, lexically normalized.
@@ -228,7 +254,7 @@ fn rebase(target: &str, from: &Folder, to: &Folder) -> Option<String> {
             ".." => {
                 path.pop()?;
             }
-            _ => path.push((decode_name(seg), seg.to_string())),
+            _ => path.push((gridcraft_model::linked::decode(seg), seg.to_string())),
         }
     }
     let folders = path.len().checked_sub(1)?;
@@ -253,7 +279,7 @@ fn is_relative_path(target: &str) -> bool {
 
 /// A folder name as a segment of a relationship target (a URI): ASCII characters a URI path
 /// can't hold are percent-encoded, other characters are written as they are.
-fn encode_name(name: &str) -> String {
+pub fn encode_name(name: &str) -> String {
     let mut s = String::with_capacity(name.len());
     for c in name.chars() {
         if !c.is_ascii() || c.is_ascii_alphanumeric() || "-._~!$&'()+,;=@".contains(c) {
@@ -263,25 +289,4 @@ fn encode_name(name: &str) -> String {
         }
     }
     s
-}
-
-/// A target segment with its percent-escapes decoded; as written when they don't decode to UTF-8.
-fn decode_name(seg: &str) -> String {
-    let b = seg.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while let Some(&c) = b.get(i) {
-        let hex = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
-        match hex {
-            Some(byte) if c == b'%' => {
-                out.push(byte);
-                i += 3;
-            }
-            _ => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| seg.to_string())
 }

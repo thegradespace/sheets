@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 
 use gridcraft_model::style::{DxfStated, Protection};
 use gridcraft_model::{
-    Alignment, BorderLine, BorderStyle, Borders, Color, Fill, Font, HAlign, NumFmt, PatternType, ReadingOrder, Style, Underline, VAlign, VertAlign,
-    Workbook,
+    Alignment, BorderLine, BorderStyle, Borders, Color, Fill, Font, Gradient, HAlign, NumFmt, PatternType, ReadingOrder, Style, Underline, VAlign,
+    VertAlign, Workbook,
 };
 
 use crate::tables::{INDEXED, builtin_format, builtin_id};
@@ -172,6 +172,8 @@ fn pattern_name(p: PatternType) -> &'static str {
         PatternType::LightUp => "lightUp",
         PatternType::LightGrid => "lightGrid",
         PatternType::LightTrellis => "lightTrellis",
+        // Written as its own element; a gradient without its colours is one colour.
+        PatternType::Gradient => "solid",
     }
 }
 
@@ -193,15 +195,52 @@ pub fn read_fill(e: &El, palette: &[u32], dxf: bool) -> Fill {
         if pattern == PatternType::None {
             return Fill::default();
         }
-        return Fill { pattern, fg, bg };
+        return Fill { pattern, fg, bg, gradient: None };
     }
     if let Some(g) = e.child("gradientFill") {
-        // Approximated by the first stop's colour.
-        if let Some(c) = g.kids("stop").next().and_then(|s| s.child("color")) {
-            return Fill::solid(read_color(c, palette));
-        }
+        return read_gradient(g, palette);
     }
     Fill::default()
+}
+
+/// Most colour stops kept of one gradient (Excel's own dialog makes two or three).
+const MAX_GRADIENT_STOPS: usize = 64;
+
+fn read_gradient(g: &El, palette: &[u32]) -> Fill {
+    let number = |e: &El, name: &str| e.attr(name).and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+    let part = |e: &El, name: &str| (number(e, name).unwrap_or(0.0).clamp(0.0, 1.0) * 1e6).round() as u32;
+    let mut stops: Vec<(u32, Color)> =
+        g.kids("stop").take(MAX_GRADIENT_STOPS).filter_map(|s| s.child("color").map(|c| (part(s, "position"), read_color(c, palette)))).collect();
+    stops.sort_by_key(|(at, _)| *at);
+    let (Some(first), Some(last)) = (stops.first().map(|s| s.1), stops.last().map(|s| s.1)) else { return Fill::default() };
+    let gradient = Gradient {
+        path: g.attr("type") == Some("path"),
+        angle: (number(g, "degree").unwrap_or(0.0).rem_euclid(360.0) * 1000.0).round() as i32,
+        inner: ["left", "right", "top", "bottom"].map(|side| part(g, side)),
+        stops,
+    };
+    Fill { pattern: PatternType::Gradient, fg: first, bg: last, gradient: Some(Box::new(gradient)) }
+}
+
+fn gradient_xml(g: &Gradient) -> String {
+    let part = |v: u32| num(f64::from(v) / 1e6);
+    let mut s = String::from("<fill><gradientFill");
+    if g.path {
+        s.push_str(" type=\"path\"");
+        for (side, v) in ["left", "right", "top", "bottom"].into_iter().zip(g.inner) {
+            if v != 0 {
+                let _ = write!(s, " {side}=\"{}\"", part(v));
+            }
+        }
+    } else if g.angle != 0 {
+        let _ = write!(s, " degree=\"{}\"", num(f64::from(g.angle) / 1000.0));
+    }
+    s.push('>');
+    for (at, color) in &g.stops {
+        let _ = write!(s, "<stop position=\"{}\"><color {}/></stop>", part(*at), color_attrs(color));
+    }
+    s.push_str("</gradientFill></fill>");
+    s
 }
 
 fn border_style(s: &str) -> BorderStyle {
@@ -334,7 +373,7 @@ fn read_xf(xf: &El, fonts: &[Font], fills: &[Fill], borders: &[Borders], fmts: &
         s.font = f.clone();
     }
     if let Some(f) = xf.attr_u32("fillId").and_then(|i| fills.get(i as usize)) {
-        s.fill = *f;
+        s.fill = f.clone();
     }
     if let Some(b) = xf.attr_u32("borderId").and_then(|i| borders.get(i as usize)) {
         s.borders = *b;
@@ -554,6 +593,9 @@ fn font_xml(f: &Font, dxf: Option<&DxfStated>, minor: bool) -> String {
 }
 
 fn fill_xml(f: &Fill, dxf: bool) -> String {
+    if let Some(g) = f.gradient() {
+        return gradient_xml(g);
+    }
     if f.pattern == PatternType::None {
         return "<fill><patternFill patternType=\"none\"/></fill>".into();
     }
@@ -710,8 +752,8 @@ impl NumFmts {
 pub fn write_styles(wb: &Workbook, dxfs: &[Style], extra_fmts: &[String], mut nf: NumFmts) -> (String, HashMap<String, u32>) {
     let mut fonts: Vec<Font> = vec![];
     let mut font_map = HashMap::new();
-    let mut fills: Vec<Fill> = vec![Fill::default(), Fill { pattern: PatternType::Gray125, fg: Color::Auto, bg: Color::Auto }];
-    let mut fill_map: HashMap<Fill, u32> = fills.iter().enumerate().map(|(i, f)| (*f, i as u32)).collect();
+    let mut fills: Vec<Fill> = vec![Fill::default(), Fill { pattern: PatternType::Gray125, ..Fill::default() }];
+    let mut fill_map: HashMap<Fill, u32> = fills.iter().enumerate().map(|(i, f)| (f.clone(), i as u32)).collect();
     let mut borders: Vec<Borders> = vec![Borders::default()];
     let mut border_map: HashMap<Borders, u32> = HashMap::from([(Borders::default(), 0)]);
     // The default style's font is font 0.

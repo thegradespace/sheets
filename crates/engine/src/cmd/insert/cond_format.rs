@@ -121,6 +121,18 @@ fn check_cf_value(cmd: &str, what: &str, v: &gridcraft_model::features::CfValueK
     Ok(())
 }
 
+/// An edited data bar keeps the settings the dialog has no boxes for (its negative colour, axis,
+/// border and lengths).
+fn keep_bar_look(mut new: CfRule, old: &CfRule) -> CfRule {
+    if let (CfRule::DataBar { min, max, look, .. }, CfRule::DataBar { look: Some(kept), .. }) = (&mut new, old) {
+        let mut kept = kept.clone();
+        kept.auto_min &= *min == CfValueKind::Min;
+        kept.auto_max &= *max == CfValueKind::Max;
+        *look = Some(kept);
+    }
+    new
+}
+
 fn check_cf_rule(cmd: &str, rule: &CfRule) -> Result<()> {
     match rule {
         CfRule::CellIs { a, b, .. } => {
@@ -276,6 +288,7 @@ fn cf_rule(rule: &Json, cmd: &str) -> Result<CfRule> {
             color: crate::cmd::format::color_param(rule.get("color")).unwrap_or(Color::rgb(0x63, 0x8E, 0xC6)),
             gradient: rule.get("gradient").and_then(Json::as_bool).unwrap_or(true),
             show_value: true,
+            look: None,
         }),
         "iconSet" => Ok(CfRule::IconSet {
             set: g("set").unwrap_or_else(|| "3TrafficLights1".into()),
@@ -374,7 +387,7 @@ pub(super) fn manage_cf(s: &mut Session, p: &Json) -> Result<Json> {
         }
         if let Some((i, rule)) = edited {
             let cf = sh.cond_formats.get_mut(i).ok_or_else(|| bad("home.manageRules", format!("no conditional format at index {i}")))?;
-            cf.rule = rule;
+            cf.rule = keep_bar_look(rule, &cf.rule);
         }
         if let Some(i) = u32_param(p, "moveUp").map(|v| v as usize)
             && i > 0

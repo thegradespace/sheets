@@ -1019,6 +1019,7 @@ impl Dialog {
                 json!({"kind": "blanks"}),
             ),
             "sort" => sort_dialog::open(app, &params)?,
+            crate::book_links::DIALOG => crate::book_links::dialog(app, &params),
             "nameManager" => Dialog::custom("nameManager", "Name Manager", json!({})),
             "pasteName" => {
                 // F3 opens it only when the workbook has names to paste, as in Excel.

@@ -1,6 +1,6 @@
 //! Writing worksheet parts and the parts they own (tables, comments, drawings, charts).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use craft_xlsx::{
@@ -12,8 +12,9 @@ use craft_xlsx::{
 };
 use gridcraft_core::{CellError, CellRef, MAX_COLS, MAX_ROWS, RangeRef, Value};
 use gridcraft_model::{
-    Cell, CfOperator, CfRule, CfValueKind, Color, CondFormat, ErrorStyle, FilterCriterion, Formula, LineInfo, NoteBox, NoteCorner, Orientation,
-    PageOrder, Sheet, SparklineKind, Style, Table, TotalsFn, Validation, ValidationKind, Workbook, default_icon_thresholds, icon_count,
+    Cell, CfOperator, CfRule, CfValueKind, Color, CondFormat, DataBarAxis, DataBarDirection, ErrorStyle, FilterCriterion, Formula, LineInfo, NoteBox,
+    NoteCorner, Orientation, PageOrder, Sheet, Sparkline, SparklineAxis, SparklineEmpty, SparklineKind, Style, Table, TotalsFn, Validation,
+    ValidationKind, Workbook, default_icon_thresholds, icon_count,
 };
 
 use crate::drawing::{Obj, image_content_type, image_ext};
@@ -373,6 +374,108 @@ struct CellWriteInput<'a> {
     dynamic_range: Option<&'a RangeRef>,
 }
 
+/// The sheet's sparklines by group, in order. Members whose settings no longer agree (one was
+/// recoloured) and sparklines without a group stand alone.
+fn sparkline_groups(all: &[Sparkline]) -> Vec<Vec<&Sparkline>> {
+    let mut groups: Vec<Vec<&Sparkline>> = Vec::new();
+    let mut open: HashMap<u32, usize> = HashMap::new();
+    for sp in all {
+        let at = sp.look.as_ref().and_then(|l| open.get(&l.group).copied());
+        let same = |g: &&mut Vec<&Sparkline>| {
+            g.first().is_some_and(|a| a.kind == sp.kind && a.color == sp.color && a.markers == sp.markers && a.look == sp.look)
+        };
+        if let Some(g) = at.and_then(|i| groups.get_mut(i)).filter(same) {
+            g.push(sp);
+            continue;
+        }
+        if let Some(l) = &sp.look {
+            open.insert(l.group, groups.len());
+        }
+        groups.push(vec![sp]);
+    }
+    groups
+}
+
+fn write_sparkline_group(s: &mut String, sheet: &Sheet, group: &[&Sparkline]) {
+    let Some(first) = group.first() else { return };
+    let mut attrs = String::new();
+    let mut colors = String::new();
+    let mut dates = String::new();
+    let qualified = |f: &str| if f.contains('!') { f.to_string() } else { format!("{}!{f}", gridcraft_formula::quote_sheet(&sheet.name)) };
+    let look = first.look.as_deref();
+    if let Some(l) = look {
+        for (name, axis) in [("manualMax", l.max), ("manualMin", l.min)] {
+            if let SparklineAxis::Fixed(v) = axis {
+                let _ = write!(attrs, " {name}=\"{}\"", num(v));
+            }
+        }
+        if let Some(w) = l.weight {
+            let _ = write!(attrs, " lineWeight=\"{}\"", num(w));
+        }
+    }
+    attrs.push_str(match first.kind {
+        SparklineKind::Line => "",
+        SparklineKind::Column => " type=\"column\"",
+        SparklineKind::WinLoss => " type=\"stacked\"",
+    });
+    if look.is_some_and(|l| l.dates.is_some()) {
+        attrs.push_str(" dateAxis=\"1\"");
+    }
+    attrs.push_str(match look.map_or(SparklineEmpty::Gap, |l| l.empty) {
+        SparklineEmpty::Gap => " displayEmptyCellsAs=\"gap\"",
+        SparklineEmpty::Span => " displayEmptyCellsAs=\"span\"",
+        SparklineEmpty::Zero => "",
+    });
+    let mut flag = |name: &str, on: bool| {
+        if on {
+            let _ = write!(attrs, " {name}=\"1\"");
+        }
+    };
+    flag("markers", first.markers);
+    if let Some(l) = look {
+        flag("high", l.show_high);
+        flag("low", l.show_low);
+        flag("first", l.show_first);
+        flag("last", l.show_last);
+        flag("negative", l.show_negative);
+        flag("displayXAxis", l.show_axis);
+        flag("displayHidden", l.show_hidden);
+        for (name, axis) in [("minAxisType", l.min), ("maxAxisType", l.max)] {
+            match axis {
+                SparklineAxis::Own => {}
+                SparklineAxis::Group => attrs.push_str(&format!(" {name}=\"group\"")),
+                SparklineAxis::Fixed(_) => attrs.push_str(&format!(" {name}=\"custom\"")),
+            }
+        }
+        if l.right_to_left {
+            attrs.push_str(" rightToLeft=\"1\"");
+        }
+        let list = [
+            ("colorNegative", l.color_negative),
+            ("colorAxis", l.color_axis),
+            ("colorMarkers", l.color_markers),
+            ("colorFirst", l.color_first),
+            ("colorLast", l.color_last),
+            ("colorHigh", l.color_high),
+            ("colorLow", l.color_low),
+        ];
+        for (name, color) in list {
+            if let Some(c) = color {
+                let _ = write!(colors, "<x14:{name} {}/>", color_attrs(&c));
+            }
+        }
+        if let Some(f) = &l.dates {
+            dates = format!("<xm:f>{}</xm:f>", esc(&qualified(f)));
+        }
+    }
+    let color = if first.color == Color::Auto { "rgb=\"FF376092\"".to_string() } else { color_attrs(&first.color) };
+    let _ = write!(s, "<x14:sparklineGroup{attrs}><x14:colorSeries {color}/>{colors}{dates}<x14:sparklines>");
+    for sp in group {
+        let _ = write!(s, "<x14:sparkline><xm:f>{}</xm:f><xm:sqref>{}</xm:sqref></x14:sparkline>", esc(&qualified(&sp.source)), sp.cell.a1());
+    }
+    s.push_str("</x14:sparklines></x14:sparklineGroup>");
+}
+
 fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str, slicers: &str) {
     // Excel 2010 extensions: conditional formats, then sparklines; then Excel 2013's table slicers.
     let has_kept_exts = !crate::extlist::sheet_exts(sheet, "").is_empty();
@@ -386,22 +489,8 @@ fn write_sheet_extensions(s: &mut String, sheet: &Sheet, x14_cf: &str, slicers: 
     }
     if !sheet.sparklines.is_empty() {
         let _ = write!(s, "<ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" xmlns:x14=\"{X14_NS}\"><x14:sparklineGroups xmlns:xm=\"{XM_NS}\">");
-        for sp in &sheet.sparklines {
-            let ty = match sp.kind {
-                SparklineKind::Line => "",
-                SparklineKind::Column => " type=\"column\"",
-                SparklineKind::WinLoss => " type=\"stacked\"",
-            };
-            let src =
-                if sp.source.contains('!') { sp.source.clone() } else { format!("{}!{}", gridcraft_formula::quote_sheet(&sheet.name), sp.source) };
-            let color = if sp.color == Color::Auto { "rgb=\"FF376092\"".to_string() } else { color_attrs(&sp.color) };
-            let _ = write!(
-                s,
-                "<x14:sparklineGroup displayEmptyCellsAs=\"gap\"{ty}{}><x14:colorSeries {color}/><x14:sparklines><x14:sparkline><xm:f>{}</xm:f><xm:sqref>{}</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup>",
-                if sp.markers { " markers=\"1\"" } else { "" },
-                esc(&src),
-                sp.cell.a1()
-            );
+        for group in sparkline_groups(&sheet.sparklines) {
+            write_sparkline_group(s, sheet, &group);
         }
         s.push_str("</x14:sparklineGroups></ext>");
     }

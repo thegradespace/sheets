@@ -289,7 +289,6 @@ impl KeptReader {
                     }
                     x.push_str("</externalReferences>");
                     p.elements.push(PreservedXml { slot: "externalReferences".into(), xml: x });
-                    cx.warn("this workbook reads values from other workbooks. The links were kept, but Gradespace Sheets doesn't refresh them, so those numbers may be out of date");
                 }
                 Err(why) => cx.warn(format!("links to external workbooks were dropped: {why}")),
             }

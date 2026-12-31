@@ -6,6 +6,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod book_links;
 pub mod catalog;
 pub mod cf;
 pub mod chart_data;
@@ -31,6 +32,7 @@ pub mod record;
 pub mod recovery;
 pub mod sample;
 pub mod selection;
+pub mod sparkline;
 pub mod tables;
 pub mod windows;
 
@@ -245,6 +247,11 @@ pub struct DocState {
     pub(crate) recovered: Option<recovery::Recovered>,
     /// Opened with a password: no readable copy of it is kept (see [`recovery`]).
     pub(crate) was_encrypted: bool,
+    /// It reads other workbooks and was just opened: the bar asks whether to read them again.
+    pub links_waiting: bool,
+    /// The linked workbooks open here as they were when their values were last taken (uid and
+    /// revision).
+    pub(crate) books_seen: Vec<(u64, u64)>,
     /// The CSV file it was opened from, while the bar about its dates waits for an answer.
     pub csv: Option<cmd::region::CsvOpened>,
 }
@@ -395,6 +402,8 @@ impl DocState {
             #[cfg(not(target_arch = "wasm32"))]
             recovered: None,
             was_encrypted: false,
+            links_waiting: false,
+            books_seen: vec![],
             csv: None,
         }
     }

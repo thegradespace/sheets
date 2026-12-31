@@ -9,6 +9,7 @@ pub mod cell;
 mod cellmap;
 pub mod chart_format;
 pub mod features;
+pub mod linked;
 pub mod macros;
 pub mod paper;
 pub mod password;
@@ -23,6 +24,7 @@ pub mod workbook;
 pub use cell::{Cell, CellPicture, Formula};
 pub use chart_format::*;
 pub use features::*;
+pub use linked::{LinkedBook, LinkedSheet};
 pub use macros::*;
 pub use password::PasswordHash;
 pub use preserved::{Preserved, PreservedChart, PreservedPart, PreservedPivot, PreservedQuery, PreservedRel, PreservedSheet, PreservedXml};
@@ -31,8 +33,8 @@ pub use rich::RichText;
 pub use sheet::{DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, LineIndex, Sheet, SheetUid, SheetViewMode, Visibility, points_to_chars};
 pub use store::CellStore;
 pub use style::{
-    Alignment, BorderLine, BorderStyle, Borders, Color, Fill, Font, HAlign, NumFmt, PatternType, ReadingOrder, Style, StyleId, StyleTable, Theme,
-    Underline, VAlign, VertAlign,
+    Alignment, BorderLine, BorderStyle, Borders, Color, Fill, Font, Gradient, HAlign, NumFmt, PatternType, ReadingOrder, Style, StyleId, StyleTable,
+    Theme, Underline, VAlign, VertAlign,
 };
 pub use workbook::{
     CalcMode, CalcSettings, CsvReading, DefinedName, DocProps, EQUATION_BUDGET_MESSAGE, MAX_EQUATION_LAYOUT_BYTES, PhoneticProps, PhoneticRun,

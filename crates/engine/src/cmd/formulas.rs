@@ -407,6 +407,10 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         None => None,
     };
     edit(s, |cx| {
+        let refers = match gridcraft_formula::parse_name(&refers) {
+            Ok(e) if refers.contains('[') => gridcraft_formula::print(&crate::book_links::bind(&mut cx.wb, e)?),
+            _ => refers.clone(),
+        };
         if let Some((old_name, old_scope)) = &old {
             // Formulas are renamed while the old name is still defined, so a chart series named
             // by it is still read as a reference.
@@ -418,7 +422,7 @@ fn define_name(s: &mut Session, p: &Json) -> Result<Json> {
         cx.wb.names.retain(|n| !(n.name.eq_ignore_ascii_case(&name) && n.scope == scope));
         cx.wb.names.push(DefinedName { name: name.clone(), scope, formula: refers.clone(), comment: comment.clone(), hidden: false });
         cx.structural = true;
-        Ok(json!({"name": name, "refersTo": format!("={refers}")}))
+        Ok(json!({"name": name, "refersTo": cx.wb.shown_formula(&format!("={refers}"))}))
     })
 }
 
@@ -594,7 +598,7 @@ fn name_manager(s: &mut Session, _: &Json) -> Result<Json> {
             // parse_name, not evaluate's parse: a name's top-level commas are unions.
             let v = gridcraft_formula::parse_name(&n.formula)
                 .map_or(Value::Error(CellError::Name), |e| gridcraft_calc::recalc::evaluate_expr(&d.wb, sheet, CellRef::default(), &e));
-            json!({"name": n.name, "refersTo": format!("={}", n.formula), "scope": n.scope.and_then(|i| d.wb.sheet(i)).map(|s| s.name.clone()).unwrap_or_else(|| "Workbook".into()), "value": crate::cmd::inspect::value_json(&v), "comment": n.comment})
+            json!({"name": n.name, "refersTo": d.wb.shown_formula(&format!("={}", n.formula)), "scope": n.scope.and_then(|i| d.wb.sheet(i)).map(|s| s.name.clone()).unwrap_or_else(|| "Workbook".into()), "value": crate::cmd::inspect::value_json(&v), "comment": n.comment})
         })
         .collect();
     Ok(Json::Array(list))

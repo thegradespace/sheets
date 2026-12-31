@@ -76,6 +76,7 @@ pub(crate) fn purpose(name: &str) -> Option<&'static str> {
         "pivotCalculatedField" => "Add a field worked out from other fields.",
         "goToSpecial" => "Select cells of one kind, such as formulas or blanks.",
         "sort" => "Put the selected rows in order by one or more columns.",
+        "workbookLinks" => "The other workbooks this one reads values from.",
         "nameManager" => "See, add, edit and delete the names in this workbook.",
         "pasteName" => "Put a name into your formula.",
         "manageRules" => "See, edit and delete the conditional formatting rules.",

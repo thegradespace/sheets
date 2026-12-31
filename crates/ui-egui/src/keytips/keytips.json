@@ -1940,8 +1940,8 @@
   },
   {
    "seq": "AK",
-   "kind": "command",
-   "target": "data.queriesConnections",
+   "kind": "dialog",
+   "target": "workbookLinks",
    "excel": "Edit Links",
    "note": "Edit Links (Queries & Connections);"
   },

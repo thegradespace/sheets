@@ -36,7 +36,7 @@ fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut crate::c
             style.align.reading_order = st.align.reading_order;
         }
         if st.fill.pattern != PatternType::None {
-            style.fill = st.fill;
+            style.fill = st.fill.clone();
         }
         if st.font.color != Color::Auto {
             style.font.color = st.font.color;
@@ -65,6 +65,7 @@ fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut crate::c
     let mut fill = match style.fill.pattern {
         PatternType::None => None,
         PatternType::Solid => rgb_of(style.fill.fg, wb),
+        PatternType::Gradient => style.fill.gradient().map(|g| g.color_at(0.5, &wb.theme)),
         _ => {
             let fg = rgb_of(style.fill.fg, wb).unwrap_or([0, 0, 0]);
             let bg = rgb_of(style.fill.bg, wb).unwrap_or([255, 255, 255]);
@@ -75,6 +76,77 @@ fn cell_look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut crate::c
         fill = Some(rgb);
     }
     Look { style, fill, cf: cfl }
+}
+
+/// Strips a gradient is printed in: too narrow to tell apart at this size.
+const GRADIENT_STRIPS: usize = 32;
+
+/// A blend from `left` to `right`. Each strip runs to the right edge and the next covers the rest
+/// of it, so that no viewer shows a hairline between them.
+fn fill_blend(pg: &mut Page, (x, y, w, h): (f32, f32, f32, f32), left: [u8; 3], right: [u8; 3]) {
+    let strips = if left == right { 1 } else { GRADIENT_STRIPS };
+    for i in 0..strips {
+        let at = i as f32 / strips as f32;
+        let mix = (i as f32 + 0.5) / strips as f32;
+        let mut rgb = left;
+        rgb.iter_mut().zip(right).for_each(|(a, b)| *a = (f32::from(*a) + (f32::from(b) - f32::from(*a)) * mix).round() as u8);
+        pg.fill_rect(x + w * at, y, w * (1.0 - at), h, rgb);
+    }
+}
+
+/// A gradient cell fill, painted like [`fill_blend`]: each step covers everything further along the
+/// gradient (or further in, for one that runs inwards), and the next is painted over it.
+fn fill_gradient(pg: &mut Page, (x, y, w, h): (f32, f32, f32, f32), g: &gridcraft_model::Gradient, theme: &gridcraft_model::Theme) {
+    for i in 0..GRADIENT_STRIPS {
+        let (from, mid) = (i as f32 / GRADIENT_STRIPS as f32, (i as f32 + 0.5) / GRADIENT_STRIPS as f32);
+        if g.path {
+            // From the edges in to the inner rectangle, where the first colour is.
+            let [l, r, t, b] = g.inner.map(|e| (e as f32 / 1e6).clamp(0.0, 1.0));
+            let (r, b, out) = (r.max(l), b.max(t), 1.0 - from);
+            let (u0, u1, v0, v1) = (l * from, r + (1.0 - r) * out, t * from, b + (1.0 - b) * out);
+            pg.fill_rect(x + w * u0, y + h * v0, w * (u1 - u0), h * (v1 - v0), g.color_at(1.0 - mid, theme));
+        } else {
+            let part: Vec<[f32; 2]> = beyond(g, from).into_iter().map(|[u, v]| [x + w * u, y + h * v]).collect();
+            if part.len() > 2 {
+                pg.polygon(&part, Some(g.color_at(mid, theme)), None);
+            }
+        }
+    }
+}
+
+/// The part of a cell (as fractions of it) at least `from` along a gradient that runs straight.
+fn beyond(g: &gridcraft_model::Gradient, from: f32) -> Vec<[f32; 2]> {
+    let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let mut out = Vec::with_capacity(5);
+    for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        let ([u0, v0], [u1, v1]) = (*a, *b);
+        let (p, q) = (g.position(u0, v0) - from, g.position(u1, v1) - from);
+        if p >= 0.0 {
+            out.push(*a);
+        }
+        if p * q < 0.0 {
+            let k = p / (p - q);
+            out.push([u0 + (u1 - u0) * k, v0 + (v1 - v0) * k]);
+        }
+    }
+    out
+}
+
+fn draw_data_bar(pg: &mut Page, (x, y, w, h): (f32, f32, f32, f32), bar: &crate::cf::Bar, k: f32) {
+    let pad = 1.5 * k;
+    let (room, tall) = ((w - 2.0 * pad).max(0.0), (h - 2.0 * pad).max(0.0));
+    let (left, wide) = (x + pad + room * bar.from, room * (bar.to - bar.from).max(0.0));
+    if wide > 0.0 && tall > 0.0 {
+        let (from, to) = bar.ends();
+        fill_blend(pg, (left, y + pad, wide, tall), from, to);
+        if let Some(border) = bar.border {
+            pg.rect_stroke(left, y + pad, wide, tall, 0.75 * k, border);
+        }
+    }
+    if let Some((at, color)) = bar.axis {
+        let x = x + pad + room * at;
+        pg.stroke_line_dashed(Point::new(x, y), Point::new(x, y + h), 0.75 * k, color, &[1.5 * k, 1.5 * k]);
+    }
 }
 
 /// PDF measurement for chart layout.
@@ -394,16 +466,17 @@ pub(super) fn draw_block(pg: &mut Page, b: &Block, gridlines: bool, cf: &mut cra
         }
         if let Some(f) = l.fill {
             pg.fill_rect(b.text_x(x, w), y, w, h, f);
+            if let Some(g) = l.style.fill.gradient().filter(|_| l.cf.as_ref().is_none_or(|cf| cf.scale_fill.is_none())) {
+                fill_gradient(pg, (b.text_x(x, w), y, w, h), g, &b.wb.theme);
+            }
         } else if merged && gridlines {
             pg.fill_rect(b.text_x(x, w), y, w, h, [255, 255, 255]);
         }
         if merged && gridlines {
             pg.rect_stroke(b.text_x(x, w), y, w, h, (0.35 * b.scale).clamp(0.1, 0.5), [0xB0, 0xB0, 0xB0]);
         }
-        if let Some((frac, rgb, _)) = l.cf.as_ref().and_then(|cf| cf.bar) {
-            let pad = 1.5 * b.k;
-            let bwid = ((w - 2.0 * pad) * frac.clamp(0.0, 1.0)).max(0.0);
-            pg.fill_rect(b.text_x(x + pad, bwid), y + pad, bwid, (h - 2.0 * pad).max(0.0), rgb);
+        if let Some(bar) = l.cf.as_ref().and_then(|cf| cf.bar.as_ref()) {
+            draw_data_bar(pg, (b.text_x(x, w), y, w, h), bar, b.k);
         }
     }
     // Borders.

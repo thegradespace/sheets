@@ -7,6 +7,11 @@ pub(super) fn data(app: &mut SheetApp, ui: &mut Ui) {
     if gd.clicked() {
         app.open_dialog("open", json!({}));
     }
+    let links = big_button(ui, Icon::Link, "Workbook\nLinks", "See and update the other workbooks this one reads", false);
+    control_keytip(app, ui, &links, "dialog:workbookLinks");
+    if links.clicked() {
+        app.open_dialog("workbookLinks", json!({}));
+    }
     sep(ui);
     ui.vertical(|ui| {
         let __k = small_button(ui, Icon::SortAsc, "", "Sort A to Z", false);

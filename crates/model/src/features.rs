@@ -149,6 +149,63 @@ pub enum CfValueKind {
     Formula(String),
 }
 
+/// Where a data bar's negative values start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataBarAxis {
+    /// At zero, wherever that falls between the shortest and longest bar.
+    #[default]
+    Automatic,
+    /// In the middle of the cell.
+    Middle,
+    /// No axis: negative bars run the same way as positive ones.
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataBarDirection {
+    /// The sheet's own direction.
+    #[default]
+    Context,
+    LeftToRight,
+    RightToLeft,
+}
+
+/// The settings Excel 2010 added to data bars. Lengths are percentages of the cell.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataBarLook {
+    pub min_length: u8,
+    pub max_length: u8,
+    /// The shortest (longest) bar is the lowest (highest) value or zero, whichever is further out.
+    pub auto_min: bool,
+    pub auto_max: bool,
+    pub border: Option<Color>,
+    /// `None`: negative bars take the positive colour.
+    pub negative: Option<Color>,
+    /// `None`: negative bars take the positive border.
+    pub negative_border: Option<Color>,
+    pub axis: DataBarAxis,
+    pub axis_color: Option<Color>,
+    pub direction: DataBarDirection,
+}
+
+impl Default for DataBarLook {
+    fn default() -> Self {
+        DataBarLook {
+            min_length: 0,
+            max_length: 100,
+            auto_min: false,
+            auto_max: false,
+            border: None,
+            negative: None,
+            negative_border: None,
+            axis: DataBarAxis::Automatic,
+            axis_color: None,
+            direction: DataBarDirection::Context,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CfRule {
     /// Cell value compared with one or two formulas.
@@ -224,6 +281,9 @@ pub enum CfRule {
         color: Color,
         gradient: bool,
         show_value: bool,
+        /// Excel 2010's further settings; `None` for a plain bar.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<Box<DataBarLook>>,
     },
     /// Icon set name (`3Arrows`, `3TrafficLights1`, `4Rating`, `5Quarters`…).
     IconSet {
@@ -1443,6 +1503,68 @@ pub struct Sparkline {
     pub kind: SparklineKind,
     pub color: Color,
     pub markers: bool,
+    /// The rest of what a workbook file says about it; `None` for one made with the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Box<SparklineLook>>,
+}
+
+impl Sparkline {
+    /// The reference its date axis reads, if it has one.
+    pub fn dates(&self) -> Option<&str> {
+        self.look.as_ref()?.dates.as_deref()
+    }
+}
+
+/// What a sparkline draws for an empty cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SparklineEmpty {
+    Gap,
+    #[default]
+    Zero,
+    /// Join the points on either side.
+    Span,
+}
+
+/// One end of a sparkline's vertical axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum SparklineAxis {
+    /// From the sparkline's own values.
+    #[default]
+    Own,
+    /// From the values of every sparkline in its group.
+    Group,
+    Fixed(f64),
+}
+
+/// The settings of a sparkline group. Every member holds a copy, and `group` tells which
+/// sparklines of the sheet belong together.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SparklineLook {
+    pub group: u32,
+    /// Line thickness in points.
+    pub weight: Option<f64>,
+    pub show_high: bool,
+    pub show_low: bool,
+    pub show_first: bool,
+    pub show_last: bool,
+    pub show_negative: bool,
+    pub color_markers: Option<Color>,
+    pub color_high: Option<Color>,
+    pub color_low: Option<Color>,
+    pub color_first: Option<Color>,
+    pub color_last: Option<Color>,
+    pub color_negative: Option<Color>,
+    pub show_axis: bool,
+    pub color_axis: Option<Color>,
+    pub empty: SparklineEmpty,
+    /// Plot the values of hidden rows and columns too.
+    pub show_hidden: bool,
+    pub right_to_left: bool,
+    pub min: SparklineAxis,
+    pub max: SparklineAxis,
+    /// The dates the points are placed by (a date axis).
+    pub dates: Option<String>,
 }
 
 // ---------------------------------------------------------------- filter & sort

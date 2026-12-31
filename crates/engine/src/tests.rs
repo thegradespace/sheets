@@ -3342,7 +3342,7 @@ fn export_csv_values_writes_raw_values_and_the_default_stays_displayed_text() {
 }
 
 /// A workbook whose B1 is `=[1]Sheet1!A1`, linked to `link` (an external relationship target).
-fn linked_workbook(link: &str) -> Vec<u8> {
+pub(crate) fn linked_workbook(link: &str) -> Vec<u8> {
     use std::io::{Cursor, Write};
     const NS_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/></Types>"#.to_string();
@@ -5451,7 +5451,7 @@ fn conditional_format_styles_take_hex_colours_and_quoted_values() {
         json!({"range": "A1", "rule": {"type": "expression", "formula": "=TRUE", "style": {"fill": {"fg": "C6EFCE"}}}}),
     )
     .unwrap();
-    assert_eq!(style(&rule(&s, 0)).fill, Fill { pattern: PatternType::Solid, fg: Color::Rgb(0xC6EFCE), bg: Color::Auto });
+    assert_eq!(style(&rule(&s, 0)).fill, Fill { pattern: PatternType::Solid, fg: Color::Rgb(0xC6EFCE), bg: Color::Auto, gradient: None });
     let internal = json!({"fill": {"pattern": "Solid", "fg": {"Rgb": 16773836}}, "borders": {"left": {"style": "Thin", "color": "#C00000"}}});
     s.execute("home.conditionalFormat", json!({"range": "A1", "rule": {"type": "expression", "formula": "=TRUE", "style": internal}})).unwrap();
     let st = style(&rule(&s, 0));
@@ -8604,7 +8604,7 @@ fn formula_messages_name_what_was_typed() {
     let e = s.execute("cell.set", json!({"cell": "A1", "input": "=2**3"})).unwrap_err().to_string();
     assert!(e.contains("unexpected `*`") && !e.contains("Op("), "{e}");
     let e = s.execute("cell.set", json!({"cell": "A1", "input": "='[Prices.xlsx]Sheet1'!A1*2"})).unwrap_err().to_string();
-    assert!(e.contains("another workbook"), "{e}");
+    assert!(e.contains("can't find “Prices.xlsx”"), "{e}");
     s.execute("cell.set", json!({"cell": "A1", "input": "=Sheet1!B1"})).unwrap();
 }
 

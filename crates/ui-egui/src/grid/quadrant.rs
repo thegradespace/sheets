@@ -213,6 +213,9 @@ fn paint_backgrounds(q: &mut QuadrantPaint<'_>, cells: &[CellRef], merges: &[Ran
         let (lk, cfl) = look(wb, si, sh, anchor, cf);
         if let Some(f) = lk.fill {
             p.rect_filled(rect.expand(0.0), 0.0, f);
+            if let Some(g) = lk.style.fill.gradient().filter(|_| cfl.as_ref().is_none_or(|l| l.scale_fill.is_none())) {
+                paint_gradient(p, rect, g, &wb.theme);
+            }
         } else if in_merge(c).is_some() {
             p.rect_filled(rect.shrink(0.5), 0.0, Color32::WHITE);
         }
@@ -267,9 +270,9 @@ fn paint_cell_decorations(q: &QuadrantPaint<'_>, c: CellRef, rect: Rect, lk: &Lo
         return true;
     }
     if let Some(l) = cfl
-        && let Some((frac, rgb, gradient)) = l.bar
+        && let Some(bar) = &l.bar
     {
-        paint_data_bar(p, rect, frac, rgb, gradient);
+        paint_data_bar(p, rect, bar);
     }
     if let Some(l) = cfl
         && let Some((set, idx)) = &l.icon
@@ -287,24 +290,51 @@ fn paint_cell_decorations(q: &QuadrantPaint<'_>, c: CellRef, rect: Rect, lk: &Lo
 /// Most repeats of a fill character laid out in one cell.
 const MAX_FILL_REPEATS: usize = 8192;
 
-fn paint_data_bar(p: &egui::Painter, rect: Rect, frac: f32, rgb: [u8; 3], gradient: bool) {
-    let bar = Rect::from_min_size(pos2(rect.left() + 2.0, rect.top() + 2.0), vec2((rect.width() - 4.0) * frac, rect.height() - 4.0));
-    let col = theme::color32(rgb);
-    if gradient {
-        let mut mesh = egui::Mesh::default();
-        let light =
-            Color32::from_rgb(((rgb[0] as u16 + 255 * 3) / 4) as u8, ((rgb[1] as u16 + 255 * 3) / 4) as u8, ((rgb[2] as u16 + 255 * 3) / 4) as u8);
-        let i = mesh.vertices.len() as u32;
-        for (pt, cc) in [(bar.left_top(), col), (bar.right_top(), light), (bar.right_bottom(), light), (bar.left_bottom(), col)] {
-            mesh.colored_vertex(pt, cc);
-        }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
-        p.add(mesh);
-        p.rect_stroke(bar, 0.0, Stroke::new(1.0, col), StrokeKind::Inside);
-    } else {
-        p.rect_filled(bar, 0.0, col);
+fn paint_data_bar(p: &egui::Painter, rect: Rect, bar: &gridcraft_engine::cf::Bar) {
+    let room = rect.shrink(2.0);
+    if room.width() <= 0.0 || room.height() <= 0.0 {
+        return;
     }
+    let at = |f: f32| room.left() + room.width() * f;
+    let area = Rect::from_min_max(pos2(at(bar.from), room.top()), pos2(at(bar.to), room.bottom()));
+    if area.width() > 0.0 {
+        let (left, right) = bar.ends();
+        let (left, right) = (theme::color32(left), theme::color32(right));
+        let mut mesh = egui::Mesh::default();
+        for (pt, color) in [(area.left_top(), left), (area.right_top(), right), (area.right_bottom(), right), (area.left_bottom(), left)] {
+            mesh.colored_vertex(pt, color);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        p.add(mesh);
+        if let Some(border) = bar.border {
+            p.rect_stroke(area, 0.0, Stroke::new(1.0, theme::color32(border)), StrokeKind::Inside);
+        }
+    }
+    if let Some((x, color)) = bar.axis {
+        p.add(egui::Shape::dashed_line(&[pos2(at(x), rect.top()), pos2(at(x), rect.bottom())], Stroke::new(1.0, theme::color32(color)), 2.0, 2.0));
+    }
+}
+
+/// Fills a cell with its gradient, over the plain fill already there.
+fn paint_gradient(p: &egui::Painter, rect: Rect, gradient: &gridcraft_engine::model::Gradient, colors: &gridcraft_engine::model::Theme) {
+    let (across, down) = gradient.cuts(8);
+    let mut mesh = egui::Mesh::default();
+    for v in &down {
+        for u in &across {
+            let at = pos2(rect.left() + rect.width() * u, rect.top() + rect.height() * v);
+            mesh.colored_vertex(at, theme::color32(gradient.color_at(gradient.position(*u, *v), colors)));
+        }
+    }
+    let wide = across.len() as u32;
+    for row in 0..(down.len() as u32).saturating_sub(1) {
+        for col in 0..wide.saturating_sub(1) {
+            let i = row * wide + col;
+            mesh.add_triangle(i, i + 1, i + wide + 1);
+            mesh.add_triangle(i, i + wide + 1, i + wide);
+        }
+    }
+    p.add(mesh);
 }
 
 fn paint_checkbox(p: &egui::Painter, rect: Rect, z: f32, on: bool) {
@@ -662,18 +692,15 @@ fn paint_sparklines(q: &QuadrantPaint<'_>, range: RangeRef) {
     let wb = q.workbook;
     let si = q.sheet_index;
     let sh = q.sheet;
+    let mut groups = gridcraft_engine::sparkline::SparklineCache::default();
     // Sparklines.
     for sp in &sh.sparklines {
         if !range.contains(sp.cell) {
             continue;
         }
         let rect = geo.cell_rect(sh, sp.cell).shrink(3.0);
-        let vals: Vec<Option<f64>> = match gridcraft_engine::calc::evaluate(wb, si, sp.cell, &sp.source) {
-            Value::Array(a) => a.data.iter().map(Value::as_f64).collect(),
-            v => vec![v.as_f64()],
-        };
-        let col = sp.color.resolve(&wb.theme).unwrap_or([0x2B, 0x7C, 0xD3]);
-        let prims = gridcraft_chart::render_sparkline(sp.kind, &vals, [col[0], col[1], col[2], 255], sp.markers, rect.width(), rect.height());
+        let spec = gridcraft_engine::sparkline::sparkline_spec(wb, si, sp, [0x2B, 0x7C, 0xD3], &mut groups);
+        let prims = gridcraft_chart::render_sparkline_spec(&spec, rect.width(), rect.height());
         crate::chartview::paint_prims(p, rect.min, &prims, 1.0);
     }
 }

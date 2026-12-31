@@ -11,9 +11,10 @@ use gridcraft_core::date::{serial_from_ymd, time_fraction};
 use gridcraft_core::{CellError, CellRef, DateSystem, MAX_COLS, MAX_ROWS, RangeRef, Value};
 use gridcraft_formula::Expr;
 use gridcraft_model::{
-    AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Comment, CondFormat, EditRange, ErrorStyle, FilterCriterion, Formula, Hyperlink, LineInfo,
-    NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, RichText, Sheet, SheetProtection, Sparkline, SparklineKind, Style, StyleId, Table,
-    TableColumn, TotalsFn, Validation, ValidationKind, XmlColumnPr,
+    AutoFilter, Cell, CfOperator, CfRule, CfValueKind, Color, Comment, CondFormat, DataBarAxis, DataBarDirection, DataBarLook, EditRange, ErrorStyle,
+    FilterCriterion, Formula, Hyperlink, LineInfo, NoteBox, NoteCorner, Orientation, PageOrder, PasswordHash, RichText, Sheet, SheetProtection,
+    Sparkline, SparklineAxis, SparklineEmpty, SparklineKind, SparklineLook, Style, StyleId, Table, TableColumn, TotalsFn, Validation, ValidationKind,
+    XmlColumnPr,
 };
 
 use crate::IoError;
@@ -1054,6 +1055,47 @@ pub fn parse_sqref(s: Option<&str>) -> Vec<RangeRef> {
     s.unwrap_or("").split_whitespace().filter_map(RangeRef::parse).collect()
 }
 
+/// What an `x14:sparklineGroup` says beyond its kind, colour and markers; `None` for a lone
+/// sparkline that says nothing more, as this app writes one of its own.
+fn sparkline_look(g: &El, palette: &[u32], group: u32, members: usize) -> Option<Box<SparklineLook>> {
+    let color = |name: &str| g.child(name).map(|c| read_color(c, palette));
+    let number = |name: &str| g.attr_f64(name).filter(|v| v.is_finite());
+    let axis = |kind: &str, fixed: &str| match g.attr(kind) {
+        Some("group") => SparklineAxis::Group,
+        Some("custom") => number(fixed).map_or(SparklineAxis::Own, SparklineAxis::Fixed),
+        _ => SparklineAxis::Own,
+    };
+    let look = SparklineLook {
+        group,
+        weight: number("lineWeight").filter(|w| (0.0..=1584.0).contains(w)),
+        show_high: g.flag("high", false),
+        show_low: g.flag("low", false),
+        show_first: g.flag("first", false),
+        show_last: g.flag("last", false),
+        show_negative: g.flag("negative", false),
+        color_markers: color("colorMarkers"),
+        color_high: color("colorHigh"),
+        color_low: color("colorLow"),
+        color_first: color("colorFirst"),
+        color_last: color("colorLast"),
+        color_negative: color("colorNegative"),
+        show_axis: g.flag("displayXAxis", false),
+        color_axis: color("colorAxis"),
+        empty: match g.attr("displayEmptyCellsAs") {
+            Some("gap") => SparklineEmpty::Gap,
+            Some("span") => SparklineEmpty::Span,
+            _ => SparklineEmpty::Zero,
+        },
+        show_hidden: g.flag("displayHidden", false),
+        right_to_left: g.flag("rightToLeft", false),
+        min: axis("minAxisType", "manualMin"),
+        max: axis("maxAxisType", "manualMax"),
+        dates: g.child("f").map(|f| f.text.trim().to_string()).filter(|f| !f.is_empty() && g.flag("dateAxis", false)),
+    };
+    let plain = SparklineLook { group, empty: SparklineEmpty::Gap, ..SparklineLook::default() };
+    (members != 1 || look != plain).then(|| Box::new(look))
+}
+
 /// Worksheet extensions: x14 data validations and sparklines.
 fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet, cf_kept_cells: &mut u64) {
     for ext in e.kids("ext") {
@@ -1068,7 +1110,7 @@ fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet, cf_kept_cells: &mut u64
                     }
                 }
                 "sparklineGroups" => {
-                    for g in c.kids("sparklineGroup") {
+                    for (n, g) in c.kids("sparklineGroup").enumerate() {
                         let kind = match g.attr("type") {
                             Some("column") => SparklineKind::Column,
                             Some("stacked") => SparklineKind::WinLoss,
@@ -1076,10 +1118,12 @@ fn read_ext(cx: &mut Ctx<'_>, e: &El, sheet: &mut Sheet, cf_kept_cells: &mut u64
                         };
                         let color = g.child("colorSeries").map(|c| read_color(c, &cx.palette)).unwrap_or_default();
                         let markers = g.flag("markers", false);
-                        for s in g.child("sparklines").map(|s| s.kids("sparkline").collect::<Vec<_>>()).unwrap_or_default() {
+                        let members = g.child("sparklines").map(|s| s.kids("sparkline").collect::<Vec<_>>()).unwrap_or_default();
+                        let look = sparkline_look(g, &cx.palette, u32::try_from(n).unwrap_or(u32::MAX), members.len());
+                        for s in members {
                             let source = s.child("f").map(|f| f.text.trim().to_string()).unwrap_or_default();
                             if let Some(cell) = s.child("sqref").and_then(|q| CellRef::parse(q.text.trim())) {
-                                sheet.sparklines.push(Sparkline { cell, source, kind, color, markers });
+                                sheet.sparklines.push(Sparkline { cell, source, kind, color, markers, look: look.clone() });
                             }
                         }
                     }
