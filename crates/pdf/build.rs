@@ -9,22 +9,36 @@ fn main() -> Result<(), String> {
 /// Without the optional font bundle those keep the CJK font's wide spacing.
 fn latin_fonts() -> Result<(), String> {
     use std::path::PathBuf;
-    let mut entries = String::new();
-    if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
-        for line in manifest_lines(&dir, "fonts/latin-manifest.txt")? {
-            let [family, style, file, _scripts, _licence, licence_file, checksum, _source] = line.as_slice() else { continue };
-            if family == "Liberation Sans" && (style == "Regular" || style == "Bold") {
-                let path = checked_font(&dir, file, licence_file, checksum)?;
-                let _ = writeln!(entries, "    ({style:?}, include_bytes!({path:?})),");
-            }
+    let entries = match std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
+        Some(dir) => latin_font_entries(&dir),
+        None => Ok(String::new()),
+    };
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(e) if std::env::var_os("CRAFT_FONTS_REQUIRED").is_some() => return Err(e),
+        Err(e) => {
+            println!("cargo::warning=building without bundled Latin fonts: {e}");
+            String::new()
         }
-        if entries.lines().count() != 2 {
-            return Err("craft-fonts has no Liberation Sans Regular and Bold; update the checkout".into());
-        }
-    }
+    };
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("latin_fonts.rs");
     std::fs::write(&out, format!("pub(crate) static LATIN_FONTS: &[(&str, &[u8])] = &[\n{entries}];\n"))
         .map_err(|e| format!("writing {}: {e}", out.display()))
+}
+
+fn latin_font_entries(dir: &std::path::Path) -> Result<String, String> {
+    let mut entries = String::new();
+    for line in manifest_lines(dir, "fonts/latin-manifest.txt")? {
+        let [family, style, file, _scripts, _licence, licence_file, checksum, _source] = line.as_slice() else { continue };
+        if family == "Liberation Sans" && (style == "Regular" || style == "Bold") {
+            let path = checked_font(dir, file, licence_file, checksum)?;
+            let _ = writeln!(entries, "    ({style:?}, include_bytes!({path:?})),");
+        }
+    }
+    if entries.lines().count() != 2 {
+        return Err("craft-fonts has no Liberation Sans Regular and Bold; update the checkout".into());
+    }
+    Ok(entries)
 }
 
 fn manifest_lines(dir: &std::path::Path, manifest: &str) -> Result<Vec<Vec<String>>, String> {
