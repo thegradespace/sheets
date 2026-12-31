@@ -522,6 +522,7 @@ fn main() -> eframe::Result<()> {
     {
         log::warn!("sample {s}: {e}");
     }
+    gridcraft_ui_egui::brand::use_british_spelling();
     let mut app = SheetApp::new(session, services());
     app.watch_desktop_theme();
     // Gradespace Sheets: no update check at start (upstream starts one here for a stable build).

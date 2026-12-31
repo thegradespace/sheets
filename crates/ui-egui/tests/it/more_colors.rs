@@ -47,18 +47,18 @@ fn type_hex(h: &mut Harness, hex: &str) {
 fn more_colors_applies_the_typed_colour_and_remembers_it() {
     let mut h = harness();
     open_fill_palette(&mut h);
-    assert!(h.query_by_label("Recent Colors").is_none(), "nothing is recent before a custom colour is used");
-    h.get_by_label("More Colors…").click();
+    assert!(h.query_by_label("Recent Colours").is_none(), "nothing is recent before a custom colour is used");
+    h.get_by_label("More Colours…").click();
     h.run_steps(3);
     type_hex(&mut h, "#12AB34");
     h.get_by_label("  OK  ").click();
     h.run_steps(4);
     assert_eq!(h.state().grid.last_fill, "#12AB34");
     assert_eq!(h.state().session.journal.iter().filter(|(id, _)| id == "home.fillColor").count(), 1);
-    assert!(h.query_by_label("Theme Colors").is_none(), "the palette closes after OK");
+    assert!(h.query_by_label("Theme Colours").is_none(), "the palette closes after OK");
     // The next time any colour menu opens, the colour is the first Recent Color.
     open_fill_palette(&mut h);
-    h.get_by_label("Recent Colors");
+    h.get_by_label("Recent Colours");
     assert!(h.query_by_label("Hex").is_none(), "More Colors… starts closed");
 }
 
@@ -67,7 +67,7 @@ fn more_colors_applies_the_typed_colour_and_remembers_it() {
 fn a_colour_that_is_not_hex_does_not_apply_and_cancel_applies_nothing() {
     let mut h = harness();
     open_fill_palette(&mut h);
-    h.get_by_label("More Colors…").click();
+    h.get_by_label("More Colours…").click();
     h.run_steps(3);
     // Enter in the Hex box does not apply the palette's highlighted swatch or close the menu.
     type_hex(&mut h, "#12AB");
@@ -80,14 +80,14 @@ fn a_colour_that_is_not_hex_does_not_apply_and_cancel_applies_nothing() {
     h.run_steps(3);
     assert!(h.state().session.journal.iter().all(|(id, _)| id != "home.fillColor"));
     assert!(h.query_by_label("Hex").is_none());
-    assert!(h.query_by_label("Recent Colors").is_none(), "Cancel remembers nothing");
+    assert!(h.query_by_label("Recent Colours").is_none(), "Cancel remembers nothing");
 }
 
 #[test]
 fn the_font_colour_menu_has_them_too_and_shares_the_recent_colours() {
     let mut h = harness();
     open_fill_palette(&mut h);
-    h.get_by_label("More Colors…").click();
+    h.get_by_label("More Colours…").click();
     h.run_steps(3);
     type_hex(&mut h, "#00FF7F");
     h.get_by_label("  OK  ").click();
@@ -97,6 +97,6 @@ fn the_font_colour_menu_has_them_too_and_shares_the_recent_colours() {
     }
     h.run_steps(3);
     h.get_by_label("Automatic");
-    h.get_by_label("Recent Colors");
-    h.get_by_label("More Colors…");
+    h.get_by_label("Recent Colours");
+    h.get_by_label("More Colours…");
 }

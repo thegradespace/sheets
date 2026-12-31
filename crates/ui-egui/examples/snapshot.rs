@@ -21,6 +21,8 @@ use gridcraft_ui_egui::SheetApp;
 use serde_json::json;
 
 fn main() {
+    // As the app starts, so the pictures show the words people see.
+    gridcraft_ui_egui::brand::use_british_spelling();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut sample = None;
     let mut input = None;

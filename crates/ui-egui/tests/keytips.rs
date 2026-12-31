@@ -648,7 +648,7 @@ fn color_palette_navigates_with_arrows_and_enter_applies() {
     assert!(h.state().message.is_none() && h.state().toast.is_none(), "arrow+Enter must not error");
     assert_eq!(h.state().session.journal.iter().filter(|(id, _)| id == "home.fillColor").count(), 1, "Enter applies the highlighted swatch");
     assert_eq!(h.state().grid.last_fill, "#000000", "the applied fill is the highlighted colour");
-    assert_eq!(h.query_all_by_label("Theme Colors").count(), 0, "the palette closes after applying");
+    assert_eq!(h.query_all_by_label("Theme Colours").count(), 0, "the palette closes after applying");
 }
 
 #[test]

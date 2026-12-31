@@ -211,7 +211,8 @@ impl Language {
         if let Some(translated) = crate::brand::upstream_key(text).and_then(|key| self.translated(&key)) {
             return crate::brand::kept(translated);
         }
-        crate::brand::shown(text.rsplit_once('|').map_or(text, |(_, label)| label))
+        let label = text.rsplit_once('|').map_or(text, |(_, label)| label);
+        if self == Self::En { crate::brand::shown_in_english(label) } else { crate::brand::shown(label) }
     }
 
     /// A ribbon tab's name. Where a language names the tab differently from a command with the
