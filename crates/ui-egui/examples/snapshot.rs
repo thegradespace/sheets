@@ -20,6 +20,18 @@ use gridcraft_engine::Session;
 use gridcraft_ui_egui::SheetApp;
 use serde_json::json;
 
+/// Runs each `--cmd id={params}`. True when one is `help.support`, the card that asks for a star or
+/// a tip: a command of the interface, so the app opens it.
+fn run_commands(session: &mut Session, cmds: &[String]) -> bool {
+    for c in cmds.iter().filter(|c| *c != "help.support") {
+        let (id, p) = c.split_once('=').map(|(a, b)| (a.to_string(), serde_json::from_str(b).unwrap_or(json!({})))).unwrap_or((c.clone(), json!({})));
+        if let Err(e) = session.execute(&id, p) {
+            eprintln!("{id}: {e}");
+        }
+    }
+    cmds.iter().any(|c| c == "help.support")
+}
+
 fn main() {
     // As the app starts, so the pictures show the words people see.
     gridcraft_ui_egui::brand::use_british_spelling();
@@ -158,12 +170,7 @@ fn main() {
     if recovery.is_some() {
         session.reopen_after_crash(false);
     }
-    for c in &cmds {
-        let (id, p) = c.split_once('=').map(|(a, b)| (a.to_string(), serde_json::from_str(b).unwrap_or(json!({})))).unwrap_or((c.clone(), json!({})));
-        if let Err(e) = session.execute(&id, p) {
-            eprintln!("{id}: {e}");
-        }
-    }
+    let support = run_commands(&mut session, &cmds);
     let mut harness =
         egui_kittest::Harness::builder().with_size(egui::vec2(size.0, size.1)).with_pixels_per_point(scale).with_max_steps(12).wgpu().build_ui_state(
             move |ui, app: &mut SheetApp| {
@@ -174,6 +181,9 @@ fn main() {
             {
                 let mut app = SheetApp::new(session, Default::default());
                 app.ui.dark = dark;
+                if support {
+                    app.show_support();
+                }
                 if let Some(code) = &language
                     && let Some(l) = gridcraft_ui_egui::i18n::Language::parse(code)
                 {

@@ -37,6 +37,17 @@ pub(super) fn show(app: &mut SheetApp, ui: &mut Ui) {
             }
         });
     });
+    card(ui, lang.tr("Support Gradespace"), |ui| {
+        line(ui, lang.tr(crate::support::WORDS));
+        ui.horizontal_wrapped(|ui| {
+            if button(ui, "Star on GitHub") {
+                ask = Some(Ask::Open(brand::SOURCE_URL.into()));
+            }
+            if button(ui, "Leave a tip") {
+                ask = Some(Ask::Open(crate::support::TIP_URL.into()));
+            }
+        });
+    });
     card(ui, lang.tr("Privacy"), |ui| {
         for text in [
             "Your workbooks stay on this computer. There is no account and no tracking.",

@@ -67,6 +67,7 @@ pub mod printing;
 pub mod quick_analysis;
 pub mod ribbon;
 pub mod selection_glide;
+pub mod support;
 pub mod tabs;
 pub mod text_box;
 mod text_direction;
@@ -377,6 +378,8 @@ pub struct SheetApp {
     /// The update check, the startup prompt and a running self-update (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     updates_rt: updates_ui::Runtime,
+    /// The card that asks for a star or a tip.
+    pub(crate) support: support::State,
     /// The framework dialogs GridCraft keeps as values (the update dialogs), run once per frame
     /// after GridCraft's own UI in the root window's pass.
     pub framework_dialogs: craft_ui::dialog::DialogHost,

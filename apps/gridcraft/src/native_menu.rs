@@ -182,6 +182,7 @@ fn tree() -> Vec<(&'static str, Vec<Entry>)> {
             "Help",
             vec![
                 ("Check for Updates…", "app.checkForUpdates", None),
+                ("Support Gradespace…", "help.support", None),
                 ("Agent Control (MCP)…", "dialog:agents", None),
                 ("Contributors…", "dialog:about:Contributors", None),
                 // Gradespace Sheets: our source and problem reports, not upstream's website and chat.
@@ -407,10 +408,12 @@ mod tests {
     fn help_menu_checks_for_updates_through_the_registered_command() {
         let tree = super::tree();
         let (_, help) = tree.iter().find(|(title, _)| *title == "Help").expect("Help menu");
-        let item = help.iter().find(|e| e.0 == "Check for Updates…").expect("Check for Updates… in the Help menu");
-        assert_eq!(item.1, "app.checkForUpdates");
         let mut app = super::SheetApp::new(gridcraft_engine::Session::new(), Default::default());
-        assert!(app.run(item.1, serde_json::json!({})).is_ok());
+        for (label, command) in [("Check for Updates…", "app.checkForUpdates"), ("Support Gradespace…", "help.support")] {
+            let item = help.iter().find(|e| e.0 == label).expect("in the Help menu");
+            assert_eq!(item.1, command);
+            assert!(app.run(item.1, serde_json::json!({})).is_ok(), "{command}");
+        }
     }
 
     #[test]

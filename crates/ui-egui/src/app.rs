@@ -90,6 +90,7 @@ impl SheetApp {
             arrange_windows: None,
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: Default::default(),
+            support: Default::default(),
             framework_dialogs: Default::default(),
             framework_host: crate::framework::host(),
             assistant: crate::assistant::Pane::default(),
@@ -269,6 +270,7 @@ impl SheetApp {
             widgets::message_box(self, &ctx);
         }
         widgets::toast(self, &ctx);
+        crate::support::show(self, &ctx);
         // Last, so its resize cursors win over the widgets under the window edges.
         ribbon::window_frame(self, &ctx);
         // The update flow and the framework dialogs run once per frame, in the root window.

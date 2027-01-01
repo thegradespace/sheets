@@ -7,6 +7,7 @@ impl SheetApp {
     /// Runs an engine command (or a UI command) and handles UI requests it makes.
     pub fn run(&mut self, id: &str, params: Json) -> Result<Json, String> {
         let r = self.run_command(id, params);
+        crate::support::after(self, id, &r);
         // This copy leaves the system clipboard alone: note what it holds, so Paste can tell
         // that GridCraft's copy is newer while that text is still there.
         if matches!(id, "edit.copy" | "edit.cut") && r.is_ok() {
@@ -211,6 +212,10 @@ impl SheetApp {
                     return Some(Err("direction must be north, south, east, west, northeast, northwest, southeast, or southwest".into()));
                 };
                 self.viewport_commands.push(egui::ViewportCommand::BeginResize(direction));
+                Ok(Json::Null)
+            }
+            "help.support" => {
+                self.show_support();
                 Ok(Json::Null)
             }
             "app.checkForUpdates" | "help.checkForUpdates" => {

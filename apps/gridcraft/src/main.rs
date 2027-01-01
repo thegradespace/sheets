@@ -529,6 +529,13 @@ fn main() -> eframe::Result<()> {
     // Every check is answered locally (`updates_ui::gradespace_check`), so none ever reaches
     // upstream's releases.
     load_prefs(&mut app);
+    // The card that asks for a star or a tip: one record for all the Gradespace apps.
+    if prefs_enabled()
+        && launch_profile::current().root().is_none()
+        && let Some(dir) = config_dir()
+    {
+        app.set_support_record(gridcraft_ui_egui::support::shared_record(&dir, &["Gradespace Sheets", "gridcraft"]));
+    }
     // Stamp the startup workbook's author from the persisted user name.
     if app.session.documents().is_empty() {
         app.session.new_workbook();
