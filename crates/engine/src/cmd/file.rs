@@ -207,8 +207,10 @@ fn save(s: &mut Session, p: &Json) -> Result<Json> {
     if kind == Some(crate::io::FileKind::Xlsx) {
         d.distinct_disclosed = distinct;
     }
-    // Only a full-fidelity format clears the dirty flag and becomes the document's file.
-    if matches!(kind, Some(crate::io::FileKind::Xlsx | crate::io::FileKind::Json)) {
+    // A full format becomes the document's file and saves it. So does a CSV for a workbook that is
+    // one (or has no file yet), and a bar says what it leaves out; for another it is a copy.
+    let text = d.takes_text_file(kind);
+    if text || matches!(kind, Some(crate::io::FileKind::Xlsx | crate::io::FileKind::Json)) {
         // The new file is the workbook's own now, so `CELL("filename")` reports it (#1489). Set
         // before the `saved` snapshot, or the workbook would read as dirty the moment it was
         // saved; and only when it changes, so an ordinary Save does not clone the workbook.
@@ -220,6 +222,12 @@ fn save(s: &mut Session, p: &Json) -> Result<Json> {
         d.path = Some(path.clone());
         d.read_only_source = None;
         d.was_encrypted = false;
+        if text {
+            d.note_left_out();
+        } else {
+            d.left_out_read();
+            d.left_out_told.clear();
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

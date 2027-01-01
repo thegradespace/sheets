@@ -34,6 +34,7 @@ pub mod sample;
 pub mod selection;
 pub mod sparkline;
 pub mod tables;
+pub mod text_file;
 pub mod windows;
 
 use std::sync::Arc;
@@ -254,6 +255,10 @@ pub struct DocState {
     pub(crate) books_seen: Vec<(u64, u64)>,
     /// The CSV file it was opened from, while the bar about its dates waits for an answer.
     pub csv: Option<cmd::region::CsvOpened>,
+    /// What the CSV file it was last saved to leaves out, while the bar about it waits.
+    pub(crate) left_out: Vec<text_file::LeftOut>,
+    /// What the bar has told of already.
+    pub(crate) left_out_told: Vec<text_file::LeftOut>,
 }
 
 static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -405,6 +410,8 @@ impl DocState {
             links_waiting: false,
             books_seen: vec![],
             csv: None,
+            left_out: vec![],
+            left_out_told: vec![],
         }
     }
     /// A new workbook nothing has been done to, which an opened one takes the place of.

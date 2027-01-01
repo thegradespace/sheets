@@ -225,3 +225,85 @@ fn of_two_copies_of_one_file_the_newest_keeps_the_file_and_the_front() {
     assert_eq!(first(&s), "newest");
     assert_eq!(s.active().unwrap().path.as_deref(), Some(path.as_str()));
 }
+
+/// Made-up wages: sort codes, account numbers and a date, with leading zeros.
+const WAGES: &str = "Name,Sort code,Account number,Amount,Reference\r\nA Person,04-00-04,01234567,1250.50,WAGES DEC\r\nB Person,09-01-28,00012345,980.00,WAGES DEC\r\n";
+
+#[test]
+fn a_saved_csv_file_counts_as_saved_and_its_copy_goes() {
+    gridcraft_core::region::set_default_region(gridcraft_core::region::find("en-GB").unwrap());
+    let d = Scratch::new();
+    let path = d.0.join("docs").join("wages.csv").to_string_lossy().to_string();
+    fs::write(&path, WAGES).unwrap();
+    let mut s = d.session();
+    run(&mut s, "file.open", json!({"path": path}));
+    assert!(!s.active().unwrap().is_dirty(), "opening changes nothing");
+    run(&mut s, "file.save", json!({}));
+    assert_eq!(fs::read_to_string(&path).unwrap().trim_start_matches('\u{feff}'), WAGES, "saving changes nothing in the file");
+    run(&mut s, "cell.set", json!({"cell": "D2", "input": "1300.25"}));
+    assert!(s.active().unwrap().is_dirty());
+    crash(s);
+
+    let mut s = d.session();
+    assert_eq!(s.reopen_after_crash(false), 1);
+    assert!(s.active().unwrap().recovered().is_some());
+    run(&mut s, "file.save", json!({}));
+    assert!(!s.active().unwrap().is_dirty(), "saved");
+    assert!(s.active().unwrap().left_out().is_empty(), "a plain list loses nothing");
+    s.recovery_tick();
+    assert!(s.active().unwrap().recovered().is_none(), "the bar goes");
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text.trim_start_matches('\u{feff}'), WAGES.replace("1250.50", "1300.25"));
+    run(&mut s, "file.close", json!({}));
+    assert!(s.take_ui_requests().is_empty(), "closing asks nothing");
+    s.end_recovery();
+    drop(s);
+    assert_eq!(d.session().reopen_after_crash(false), 0, "nothing comes back next time");
+}
+
+#[test]
+fn a_csv_file_says_what_it_leaves_out_once() {
+    use crate::text_file::LeftOut;
+    let d = Scratch::new();
+    let path = d.0.join("docs").join("list.csv").to_string_lossy().to_string();
+    fs::write(&path, "Name,Amount\r\nA,1\r\n").unwrap();
+    let mut s = Session::new();
+    run(&mut s, "file.open", json!({"path": path}));
+    run(&mut s, "cell.set", json!({"cell": "B3", "input": "=SUM(B2:B2)"}));
+    run(&mut s, "file.save", json!({}));
+    let doc = s.doc_mut().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.left_out(), [LeftOut::Formulas]);
+    doc.left_out_read();
+    run(&mut s, "cell.set", json!({"cell": "A3", "input": "Total"}));
+    run(&mut s, "file.save", json!({}));
+    assert!(s.active().unwrap().left_out().is_empty(), "told already");
+    run(&mut s, "home.insertSheet", json!({}));
+    set(&mut s, "second sheet");
+    run(&mut s, "file.save", json!({}));
+    assert_eq!(s.active().unwrap().left_out()[0], LeftOut::OtherSheets, "something new is told");
+    let book = path.replace(".csv", ".xlsx");
+    run(&mut s, "file.save", json!({"path": book}));
+    assert!(s.active().unwrap().left_out().is_empty(), "a workbook keeps everything");
+}
+
+#[test]
+fn a_csv_copy_of_a_workbook_leaves_the_workbook_its_own_file() {
+    let d = Scratch::new();
+    let path = d.saved("Budget.xlsx", "saved");
+    let csv = path.replace(".xlsx", ".csv");
+    let mut s = Session::new();
+    run(&mut s, "file.open", json!({"path": path}));
+    set(&mut s, "changed");
+    run(&mut s, "file.save", json!({"path": csv}));
+    let doc = s.active().unwrap();
+    assert!(doc.is_dirty(), "the workbook itself is not saved yet");
+    assert_eq!(doc.path.as_deref(), Some(path.as_str()));
+    // A new workbook has no other file: the CSV is its own.
+    let mut s = Session::new();
+    s.new_workbook();
+    set(&mut s, "new");
+    run(&mut s, "file.save", json!({"path": csv}));
+    assert!(!s.active().unwrap().is_dirty());
+    assert_eq!(s.active().unwrap().path.as_deref(), Some(csv.as_str()));
+}

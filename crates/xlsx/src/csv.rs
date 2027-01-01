@@ -384,6 +384,26 @@ fn read_field(field: &str, sys: DateSystem, rule: DateRule) -> Parsed {
     }
 }
 
+/// The number formats with two to six decimal places.
+const PLACES: [&str; 5] = ["0.00", "0.000", "0.0000", "0.00000", "0.000000"];
+
+/// `980.00` keeps the zeros it is written with, so an amount is shown and saved as the file has it.
+fn with_end_zeros(mut p: Parsed, field: &str, opts: &CsvOptions) -> Parsed {
+    let t = field.trim();
+    if opts.keep_codes
+        && p.format.is_none()
+        && matches!(p.value, Value::Number(_))
+        && let Some((whole, places)) = t.strip_prefix('-').unwrap_or(t).split_once('.')
+        && all_digits(whole)
+        && all_digits(places)
+        && places.ends_with('0')
+        && whole.len() + places.len() <= 15
+    {
+        p.format = places.len().checked_sub(2).and_then(|i| PLACES.get(i)).copied();
+    }
+    p
+}
+
 /// What to say about the columns' dates (nothing when the file has none); the misfits and the
 /// currency are found as the fields are read.
 fn reading(columns: &[Column], opts: &CsvOptions) -> Option<CsvReading> {
@@ -476,7 +496,7 @@ pub fn read_csv_with_report(bytes: &[u8], opts: &CsvOptions) -> Result<(Workbook
                 let p = if opts.keep_codes && is_code(&f, column) {
                     Parsed { value: Value::text(f.as_str()), format: None }
                 } else {
-                    read_field(&f, opts.date_system, rule)
+                    with_end_zeros(read_field(&f, opts.date_system, rule), &f, opts)
                 };
                 if let Some(r) = &mut reading {
                     match (&p.value, p.format) {

@@ -477,7 +477,10 @@ impl SheetApp {
                 }
             }
             "saveAs" => {
-                let suggested = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
+                let mut suggested = self.session.active().map(|d| d.display_title()).unwrap_or_else(|| "Book1".into());
+                if params.get("workbook").and_then(Json::as_bool) == Some(true) {
+                    suggested = std::path::Path::new(&suggested).with_extension("xlsx").to_string_lossy().into_owned();
+                }
                 if let Some(pick) = &self.services.pick_save {
                     if let Some(path) = pick(&suggested) {
                         let path = if std::path::Path::new(&path).extension().is_none() { format!("{path}.xlsx") } else { path };

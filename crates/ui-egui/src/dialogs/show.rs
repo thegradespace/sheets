@@ -405,6 +405,12 @@ pub fn show(app: &mut SheetApp, ctx: &egui::Context) {
                     // The line about losing the changes is the dialog's purpose line, under its title.
                     look::card(ui, |ui| {
                         ui.label(format!("Do you want to save the changes you made to {}?", d.values.get("title").and_then(Json::as_str).unwrap_or("this workbook")));
+                        let doc = app.session.active().filter(|d| d.is_text_file());
+                        let left_out = doc.map(|d| gridcraft_engine::text_file::left_out(&d.wb)).unwrap_or_default();
+                        if let Some(words) = crate::csv_saved::words(app.ui.language, &left_out) {
+                            ui.add_space(6.0);
+                            ui.label(words);
+                        }
                     });
                     let quitting = d.values.get("quit").and_then(Json::as_bool) == Some(true);
                     // Don't Save stands apart at the start; Cancel and Save (the filled, safe answer) end the row.
